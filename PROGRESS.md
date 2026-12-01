@@ -33,12 +33,10 @@ is closed only when every item of its gate passed.
   tracked stage drives it back to its start mark (DECISIONS 2026-12-01); a mission that parks the tracked car at
   work_area before a corridor check would read the same (seen in gate run 3, `20261201T060956Z`). Candidate:
   scan_route leaves out returns at a tracked fleet car's pose.
-- hive-agent (its own phase, before S1): `scripts/bootstrap_ws.sh` tests `-d <dir>/.git` (lines 45, 58, 62, 70 at
-  40151e1, the pin). In a `git clone --recursive` a submodule's `.git` is a file, so `--verify-only` reports src/hive, ext/synapse
-  and src/agent as "not a git checkout" and ends `BOOTSTRAP: FAIL`, and `scripts/setup.sh` step 9 with it
-  (reproduced 2026-11-30 in a scratch clone). The laptop's `~/hive_ws` keeps `.git` directories (submodules added in
-  place), so it passes there. `-e` (or `git -C <dir> rev-parse --show-toplevel`) fixes it; I1 does not change
-  `src/agent`.
+- hive-agent `scripts/bootstrap_ws.sh` in a `git clone --recursive` (`-d <dir>/.git` refused a submodule's gitfile,
+  so `--verify-only` and `scripts/setup.sh` step 9 ended FAIL): closed 2026-12-01 by hive-agent's A12.1, `12fe435`
+  (`-e`, laptop gate PASS), and `src/agent` now points there. A scratch recursive clone with it reads hive, synapse and
+  agent ok; only the knowledge-index lines fail before `setup.sh` step 2 builds the index.
 - Hive pin past 959223b: delete `scripts/env_fake_fleet.sh` and its mentions (README, CLAUDE.md).
 - hive-agent (its own phase): `scripts/hive_baseline.sh` sets the fake fleet's domain and LOCALHOST discovery but not
   its RMW, and `run_fake_fleet.sh` always runs Cyclone. From a shell without `RMW_IMPLEMENTATION` (Fast DDS) its
