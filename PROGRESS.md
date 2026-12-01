@@ -73,8 +73,12 @@ is closed only when every item of its gate passed.
   `awaiting_approval` on an `invalid` revision until the operator rejects it. Seen in `m2-de1f21` and `m2-52c685`.
 - S3, hive-agent (DESKTOP S3 finding 6): emulated `pick_object` NOT_ARRIVED, `+0.067 m across (tolerance 0.045)`
   after a good navigate_to (`run-30b1cede`, attempt `2.t2.a1-2ee8`), 1 of 2 picks; the arrival yaw was 0.09 rad
-  further off than the passing run and no turn toward the block was logged. No KNOWN_FLAKES entry yet. S3's SSH-drop
-  mission needs a rerun once this is understood.
+  further off than the passing run and no turn toward the block was logged. Understood in hive-agent A12.3
+  (`src/agent` -> `448f055`): on the laptop emulator, truth shows no drift across during the final approach; the
+  across error is lidar_01's box-fit tracked pose of gripper_01, up to 0.054 m near the block, about the jaw's
+  half width 0.045 (1 of 17 false NOT_ARRIVED). It is a hive-agent KNOWN_FLAKES row now (a rerun is allowed; a
+  camera-relative final approach, its own phase, fixes it). A12.3 also guards the face turns: no turn with the
+  object inside the finger tips' sweep. S3's SSH-drop mission rerun is pending on this pin.
 - S3 (DESKTOP S3 findings 3 and 4): Baseline's delivery to dropoff_zone cannot run on the laptop profile, because
   gripper_01's place locations are only the camera-verifiable pickup_zone and work_area. A "map the arena" mission is
   refused while the tracked stage holds lidar_01's observer lease. Both are by design today; the operator-facing docs
