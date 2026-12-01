@@ -17,6 +17,7 @@ workspace for the desktop, the rosbridge race at the seam, the bring-up) lives h
 | `tests/` | this repo | `pins_check_cases.sh`; `rosbridge/`: the stress test and the live pairs of the rosbridge race; `hive_up_cases.sh` + `fixtures/watch_pose/` (saved observer maps); `i2_laptop_e2e.sh` + `i2_browser.py`, the I2 laptop end to end |
 | `docs/NETWORK.md` | this repo | domains, DDS ports, peers and firewall rules for the real cars |
 | `docs/RUNBOOK.md` | this repo | the desktop's runbook: start marks, stages and prompts, missions, approvals, stops, failure codes |
+| `docs/DESKTOP.md` | this repo | the lab desktop: the machine, its stamps, each suite's count there, Hive alone in its browser (S2) |
 
 ## Set up a machine
 
