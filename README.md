@@ -61,9 +61,14 @@ tests/rosbridge/live_pairs.sh fresh overlay 200
 
 The pinned Hive (`HIVE_COMMIT`, b46e325) does not pin its fake fleet's Cyclone DDS to loopback, and under WSL mirrored
 networking the fake fleet then never discovers itself. Source `scripts/env_fake_fleet.sh` first, in the shell that
-starts it (it exports `CYCLONEDDS_URI` only, and says so when Hive's pin no longer needs it):
+starts it (it exports `CYCLONEDDS_URI` only, and says so when Hive's pin no longer needs it).
+
+`hive_baseline.sh` checks the fake fleet with the ros2 CLI in the caller's RMW, while `run_fake_fleet.sh` always runs
+Cyclone. A shell without `RMW_IMPLEMENTATION` (a non-interactive one, or a machine whose `~/.bashrc` lacks it) gets Fast
+DDS, which sees the Cyclone fleet only some of the time, so export it first:
 
 ```bash
+export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp               # the fake fleet's RMW
 source scripts/env_fake_fleet.sh
 src/agent/scripts/hive_baseline.sh                         # HIVE BASELINE: PASS
 cd src/hive && HIVE_ROS_WS=~/hive_ws npm run hive          # Hive's own run; its fake fleet defaults to ~/hive_ros_ws
