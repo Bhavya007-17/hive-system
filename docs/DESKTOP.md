@@ -158,3 +158,158 @@ temperature 0.2, top_p 0.8, top_k 20, seed 1234, num_ctx 12288.
    (domains 77 and 62) that S2's runs had left; `ros2 daemon stop` on each, then nothing, and :9090, :8790, :5173,
    :8787, :8788 free. After the rerun the baseline had left one again (domain 77); stopped the same way, with the
    same result.
+
+## The whole system on emulated cars (S3, 2026-12-01), EMULATED
+
+Everything in this section is **EMULATED**: no real car, nothing on domains 42-45. hive-system `5c98ea4` (submodules
+agent `cc6b9a4`, Hive `b46e325`, Synapse `6f7b784`), `HIVE_FLEET=laptop` on the desktop: the emulators' cars
+camera_01, lidar_01 and gripper_01 on domains 91-93 (rosbridges :9091-:9093), Hive on domain 77. Baseline planner
+throughout; the agent LLM (keyless Ollama `qwen3:8b`) was not called. Long steps ran in desktop tmux, the browser was
+headless Chromium (Playwright) in tmux `s3browser`. Raw output is in the desktop's `~/hive-logs/s3/`. Images and run
+exports are on the laptop under `~/.hive-remote/evidence/desktop/s3-*`, with a sha256 for each file in
+`s3-SHA256SUMS.txt`. The 21 files' sha256 are the same on the desktop and the laptop.
+
+### Transport
+
+`src/agent/scripts/fleet_up.sh --conformance --robot camera_01 --robot lidar_01 --robot gripper_01` and
+`node src/hive/bridge/server.mjs`, each in tmux, :9090 free first. Then `src/agent/scripts/check_real.mjs --via
+bridge`:
+
+```
+PASS  success: conformance_hold completes
+PASS  feedback: progress messages reach the client, "accepted" first
+PASS  terminal status: rosbridge GoalStatus exposed to caller
+PASS  rejection: goal rejected by server is distinguishable
+PASS  abort: failed skill returns aborted with HIVE error
+PASS  targeted cancel: only the addressed goal is canceled
+PASS  cancel isolation: concurrent goal on another robot unaffected
+PASS  concurrency: two robots execute in parallel
+8/8 checks passed (mode checks, via bridge, core patch=corebrum-core-rosbridge-actions.v2.patch)
+```
+
+`--rejections`: `6/6 checks passed (mode rejections, via core, core patch=corebrum-core-rosbridge-actions.v2.patch)`
+(stale run, wrong robot, unsupported skill, busy, duplicate attempt, and the hanging goal ends canceled). Bridge
+stopped, `fleet_down.sh`: `FLEET: DOWN`, :9090 free, no emulator or rosbridge process.
+
+### Bring-up and missions
+
+| Step | Result | Seen | Images |
+|---|---|---|---|
+| `scripts/hive_up.sh` | PASS after a desktop camera teach | The first run ended `HIVE: NOT READY` at the camera stage (16:59:03Z): the committed teach names laptop-only images (S3 finding 1). Taught on the desktop from the emulator's world (below), then `hive_up.sh --from camera`: `HIVE: READY` (17:19:53Z, `var/hive_up/20261201T165414Z`). All 7 ready checks PASS, among them `gateway.fleet evidence: gateway.fleet evidence emulated, profile laptop wants emulated` and `conformance_hold round trip through Hive's bridge: BRIDGE ROUND TRIP: OK 524 ms`. The map stage's "map the arena" mission was `m1-62db30`, "Mapped arena: 98% coverage (lidar_01)". The Map tab shows `map_area by lidar_01 · 98% coverage`, tagged EMULATED, `98% known`, rev 1 | `s3-02-map.png` |
+| Fleet panels | PASS | Camera, LiDAR and Gripper RC Car: each panel shows `EMULATED`, `idle · battery unknown` | `s3-03-fleet.png` |
+| "find the red block" | PASS | `run-6df2972c`, `m2-26a61e completed`: `Mission complete · 2 s · all 1 step(s) succeeded`, `Found red_block_1 in pickup_zone.` | `s3-04-find-awaiting-approval.png`, `s3-04-find-complete.png`, `s3-04-find-export.json` |
+| "pick up the red block" | PASS | `run-e3000554`, `m3-8e6ca7 completed`: Approve & run, Approve rev 2, `Mission complete · 46 s · all 4 step(s) succeeded`. The possession record is held in the Executive's world memory and appears in the run export as `world.objects[0]`: `red_block_1`, label `red_block`, `held_by gripper_01`, `source gripper_01`, `location_id pickup_zone`, evidence `obs-1` and attempt `2.t2.a1-5baa`, fresh. The timeline (seq 55) has `Possession confirmed: gripper_01 holds red_block_1.` | `s3-05-pick-awaiting-approval.png`, `s3-05-pick-complete.png`, `s3-05-pick-export.json` |
+| "bring the red block to the drop-off zone" (first try at Stop current) | blocked, by design | `m4-090b81`: `Continuation proposal is not executable: No eligible robot for binding 'carrier' (camera_01: cannot reach pickup_zone; gripper_01: place location dropoff_zone not listed in the fleet report; lidar_01: cannot reach pickup_zone).` (S3 finding 3) | `s3-06a-bring-blocked.png` |
+| "map the arena" (second try) | refused, by design | `m5-f3281f`, `run-733fdfa8`: `lidar_01: map_area not ready in the fleet report (observer_lease: gripper_01 holds this robot's observer lease (epoch 1): this robot tracks it and must stand still; the lease ends with scripts/track_down.sh gripper_01)` (S3 finding 4) | `s3-06b-map-refused.png` |
+| Stop current on a running agent task | PASS (cancel); the recovery was refused | The block was re-placed with a new bring-up (`var/hive_up/20261201T172949Z`, `HIVE: READY` 17:34:42Z). "pick up the red block": `run-2eee6d55`, `m2-de1f21`. Stop current was clicked on T1 `navigate_to` (gripper_01) at 17:35:01.376Z. The task row showed `canceling` at 6 ms and `queued` (recovery rev 3) at 218 ms. Timeline: `Stop requested for t1 on gripper_01; waiting for the robot to confirm.`, `gripper_01 canceled t1`, `t1 canceled; new dispatch stopped, other active tasks keep running.` The agent confirmed in its instance log: `[gripper_01.hive_agent_instance]: 2.t1.a1-d017: canceled (canceled)` (17:35:01Z). Baseline's recovery rev 3 passed validation, but its approval was refused: `gripper_01 location unknown: the fleet reports none, so travel to pickup_zone has no known start.` (S3 finding 5). Rev 3 was rejected: `rejected · Operator rejected revision 3.` | `s3-06-stop-awaiting-approval.png`, `s3-06-stop-running.png`, `s3-06-stop-after-stop.png`, `s3-06-stop-recovery-awaiting-approval.png`, `s3-06c-approval-refused.png`, `s3-06d-rejected.png`, `s3-06-stop-export.json` |
+| SSH closed mid-mission | tmux PASS; the mission did not finish (FAIL) | The block was re-placed with a full `hive_down` and `hive_up`: `--from tracked` after the tracked car moved is refused on the laptop profile. New bring-up `var/hive_up/20261201T173954Z`, `HIVE: READY` 17:45:13Z. "pick up the red block" (`run-30b1cede`, `m2-52c685`) started from tmux `s3drop` at 17:45:25Z. The laptop's last SSH ended at 17:45:34Z. At 17:47:48Z the laptop had no `ssh.exe` and no tunnel port listening. Reconnected at 17:47:57Z, after 2 min 23 s: `tmux has-session` rc=0 for `up`, `hive`, `s3browser` (the browser driver) and `s3drop`. While the laptop was away, T1 `navigate_to` succeeded (17:45:57Z), then T2 `pick_object` failed at 17:46:08Z: `NOT_ARRIVED - after the final approach red_block_1 is -0.012 m ahead of the jaw centre and +0.067 m across (tolerances 0.02, 0.045)` (S3 finding 6). Recovery rev 3 (`pick_object` again) passed validation, then its approval was refused: `gripper_01 would be at an unknown location but red_block_1 is observed at pickup_zone.` (S3 finding 5). `/api/exec/state` stayed `m2-52c685 awaiting_approval`, rev 3 `invalid`, until `hive_down`. Not rerun: this is not a KNOWN_FLAKES entry. The export came from `/api/exec/export` because the page has no Export run button before an outcome | `s3-07-drop-awaiting-approval.png`, `s3-07-drop-complete.png` (rev 3 and the refusal), `s3-07-drop-export.json` |
+
+### Camera teach on the desktop
+
+The teach was done on the desktop, from the emulator's world ground truth (as `a11_selfcheck.sh` does). Nothing was
+copied from the laptop. Each of the three bring-ups ran the operator's teach commands:
+
+- **Floor.** 7 marks laid in the emulator world at arena `2.6,2.75 3.2,2.85 3.7,2.6 3.8,2.25 2.9,2.3 3.5,2.05
+  3.1,2.0`, then removed. Result: `RMS 1.59 px (perception.floor.max_reprojection_px 2.5)`.
+- **Areas.** The arena's pickup_zone and work_area rectangles, projected through the taught floor homography and clipped
+  to the 640x480 image (S3 finding 2):
+  - pickup_zone `522,193 443,171 244,170 190,193`;
+  - work_area `0,256 639,246 639,180 568,170 223,168 0,239`.
+
+Then `hive_up.sh --from camera` gave `HIVE: READY` each time.
+
+After each `hive_down`:
+
+- `src/agent/arena/arena.laptop.yaml` was restored to its snapshot. Its sha256 was `efc26eba301582ec…`, the same as
+  src/agent `HEAD`.
+- src/agent's porcelain went from ` M arena/arena.laptop.yaml` to empty.
+- The bring-up's teach was kept in `var/hive_up/<run>/arena.laptop.taught.yaml`. The teach images stay in the ignored
+  `src/agent/runs/teach/laptop/camera_01/`.
+
+So the desktop teach does not persist, and nothing was committed in src/agent.
+
+### Timeouts
+
+`src/agent/.venv/bin/python scripts/timeouts_check.py --profile laptop` (rc 0):
+
+```
+timeouts_check: catalog git b46e3252734c (b46e3252734c9b892b7fb4a040e640fbb18435e2) backend/hive_exec/catalog.py
+profile  robot       skill           bound_s timeout_s  verdict      note
+laptop   camera_01   capture_image      39.0      60.0  PASS         A4 formula, attempt_budget 1
+laptop   camera_01   inspect_area       39.0      60.0  PASS         A4 formula, attempt_budget 1
+laptop   lidar_01    map_area          456.0     480.0  PASS         area arena: time_budget_s 150 + the longest tail + the final save
+laptop   lidar_01    navigate_to       185.0     240.0  PASS         A4 formula on a stand-in place, attempt_budget 1
+laptop   lidar_01    scan_route         43.3      60.0  PASS         A4 formula, attempt_budget 1
+laptop   gripper_01  navigate_to       212.0     240.0  PASS         A4 formula on a stand-in place, attempt_budget 1
+laptop   gripper_01  pick_object       297.2     300.0  PASS         every plan of one attempt, each loop at its most
+laptop   gripper_01  place_object       77.7     120.0  PASS         every plan of one attempt, each loop at its most
+laptop   sim_amr_01  capture_image      37.7      60.0  PASS         A4 formula, attempt_budget 1
+laptop   sim_amr_01  inspect_area       37.7      60.0  PASS         A4 formula, attempt_budget 1
+laptop   sim_amr_01  scan_route         55.0      60.0  PASS         A4 formula, attempt_budget 1
+timeouts_check: PASS (11 served skills)
+```
+
+What the agents actually ran in S3, from every src/agent attempt log of the day (`runs/*/*.jsonl`, from 16:00Z). A
+duration runs from the log's first record to its outcome record. None is above 80 % of its catalog `timeout_s`:
+
+| Robot | Skill | Runs | Max s | timeout_s | % used | Flag |
+|---|---|---|---|---|---|---|
+| camera_01 | inspect_area | 5 (5 succeeded) | 0.6 | 60 | 1.0 | |
+| lidar_01 | scan_route | 4 (4 succeeded) | 1.0 | 60 | 1.6 | |
+| lidar_01 | map_area | 3 (3 succeeded, one per bring-up) | 103.1 | 480 | 21.5 | |
+| lidar_01 | navigate_to | 3 (3 succeeded, hive_up's goals) | 0.8 | 240 | 0.3 | |
+| gripper_01 | navigate_to | 3 (2 succeeded, 1 canceled with no outcome record) | 23.6 | 240 | 9.8 | |
+| gripper_01 | pick_object | 2 (1 succeeded, 1 NOT_ARRIVED) | 18.0 | 300 | 6.0 | |
+
+### Stop
+
+`scripts/hive_down.sh` (18:01:14Z to 18:01:35Z, rc 0) printed:
+
+- `EMULATORS: DOWN`, `CAR STACK: DOWN` and `FLEET: DOWN`;
+- the arena line: `restored to its snapshot; what this bring-up taught is in var/hive_up/20261201T173954Z/arena.laptop.taught.yaml`;
+- `src/agent: working tree clean`;
+- `no process of the chain is left (ps), and :5173 :8787 :8788 :8790 :9090 are closed`;
+- `HIVE: DOWN`.
+
+My tmux sessions were closed after it. Then (18:01:47Z):
+
+- `ps aux | grep -E "server.py|hive_exec|bridge/server|ros2|vite|rosbridge|emulator|_ros2_daemon"` matched nothing.
+- None of :9090 :8790 :5173 :8787 :8788 :9091 :9092 :9093 was listening.
+- No tmux server was running.
+- No `ros2 daemon` was left, so none needed stopping.
+
+### S3 findings (EMULATED)
+
+1. **A fresh clone on the laptop profile cannot reach READY.** The committed camera teach
+   (`arena/arena.laptop.yaml`, `teach.areas.*.camera_01`) points at images such as
+   `runs/teach/laptop/camera_01/pickup_zone_20261126T021531Z.png`. Those images are gitignored and exist only on the
+   laptop. So `hive_up.sh` stops at the camera stage: `camera: NOT READY: checked, never taught here`.
+   - The desktop passes only after an operator teach on the machine.
+   - Candidates:
+     - hive_up teaches from the emulator's ground truth when the profile is emulated;
+     - or the teach does not depend on images that are not in the repo.
+2. **The desktop teach is lost at every `hive_down`.** hive_down restores `arena.laptop.yaml` from its snapshot, which
+   is right for the tracked file. So each bring-up on the desktop needs a new teach: three in S3.
+   - There is no ground-truth helper for area polygons. a11_selfcheck lays floor marks; the polygons here were
+     computed by hand from the arena's zone rectangles and the floor homography (`~/hive-logs/s3/zone_px.py`).
+3. **Baseline's delivery cannot run on the laptop profile.** Its delivery place is dropoff_zone, which is not a place
+   gripper_01's fleet report lists for `place_object`. The report lists only camera-verifiable places (pickup_zone,
+   work_area). So "bring the red block to the drop-off zone" ends `blocked`.
+4. **"map the arena" is refused while the tracked stage holds lidar_01** as gripper_01's observer. This follows from
+   the lease; the operator runs `scripts/track_down.sh gripper_01` first.
+5. **After a cancel or a failed pick, the recovery can never be approved.** After Stop current on gripper_01's
+   `navigate_to`, or after a failed `pick_object`, the fleet reports gripper_01's `location_id` as null.
+   - Baseline's recovery revision passes validation when it is proposed. `approve()` then refreshes the robot states,
+     re-validates, and refuses (`State changed since validation; re-plan required (stale approval).`).
+   - The mission then sits in `awaiting_approval` with an `invalid` revision until the operator rejects it.
+   - Seen twice, in `m2-de1f21` and `m2-52c685`.
+   - Inferred, not verified in code: the proposal is validated against robot states taken before the
+     cancel or failure. A recovery cannot start from an unknown location.
+6. **`pick_object` NOT_ARRIVED, gripper_01.** The failure was `+0.067 m across (tolerance 0.045)` after a successful
+   `navigate_to` to pickup_zone (`run-30b1cede`, attempt `2.t2.a1-2ee8`).
+   - It is 1 of the 2 picks in S3. The other, `run-e3000554`, started from almost the same pose and passed.
+   - The failed attempt arrived at yaw 1.390 against 1.301, did not log a turn toward the block, and its yaw drifted
+     from 1.29 to 1.22 over the final approach.
+   - Not in hive-agent KNOWN_FLAKES.
+7. `src/agent/scripts/fleet_up.sh --conformance` without `--robot` also starts sim_amr_01, which needs Gazebo. S3 used
+   `--robot` for each of the three cars.
