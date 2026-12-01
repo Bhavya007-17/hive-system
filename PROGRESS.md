@@ -47,10 +47,14 @@ is closed only when every item of its gate passed.
 - Laptop long runs: Windows Modern Standby suspends the WSL VM (a stress rerun lost 34 min on 2026-11-30, 20:05-20:39,
   Kernel-Power 506/507), so hold it off for live runs. Unplugging AC at 21:06:54 slowed fresh rounds from 4.4 to 6.4 s
   each; results unchanged.
-- hive-agent (its own phase): pydantic is not pinned in src/agent `requirements.txt`. `test_plan_json_round_trip`
-  fails on pydantic 2.14.4 (the desktop, S2) and passes on 2.13.4 (the laptop). Candidates: pin pydantic, or round
-  trip with `by_alias=True` (`docs/DESKTOP.md` finding 2).
+- hive-agent: `test_plan_json_round_trip` failed on pydantic 2.14.4 (the desktop, S2), passed on 2.13.4 (the
+  laptop) (`docs/DESKTOP.md` finding 2): fixed in hive-agent `bd1b63d` (A12.2: the test round-trips by alias;
+  `requirements.txt` takes `pydantic>=2.13.4,<3`, which the desktop's 2.14.4 meets, so no pip install), `src/agent`
+  -> `cc6b9a4`; desktop rerun pending.
 - `scripts/rosbridge_which.sh` run through the desktop's `~/hive_ws` symlink names the overlay's :9090 `other`
   (`lib.sh` resolves `HS_ROOT` with `pwd -P`). Candidate: compare resolved paths on both sides.
 - The desktop account's login `python3` is a venv without tornado: a deb `rosbridge_websocket` started by hand there
   (and src/agent `test_rosbridge_probe.py`) fails; `hive_up.sh` is not affected (`docs/DESKTOP.md` finding 1).
+  src/agent's side fixed in hive-agent `bd1b63d` (A12.2: its test fixture and every script that starts a rosbridge
+  put `src/agent/.venv/bin` first on `PATH`, as `fleet_up.sh`), `src/agent` -> `cc6b9a4`; desktop rerun pending.
+  Same class, still open: `tests/rosbridge/live_pairs.sh` starts its deb rosbridge with the caller's `python3`.
