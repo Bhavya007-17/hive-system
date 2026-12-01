@@ -313,3 +313,122 @@ My tmux sessions were closed after it. Then (18:01:47Z):
    - Not in hive-agent KNOWN_FLAKES.
 7. `src/agent/scripts/fleet_up.sh --conformance` without `--robot` also starts sim_amr_01, which needs Gazebo. S3 used
    `--robot` for each of the three cars.
+
+### S3 rerun on the A12.3 pin (2026-12-01), EMULATED
+
+Everything here is **EMULATED**, as in S3. hive-system `c958ddd` (submodules agent `448f055`, Hive `b46e325`, Synapse
+`6f7b784`, rosbridge `94ac3a3`), `PINS: OK` on the desktop. `HIVE_FLEET=laptop`, Baseline planner, no LLM call. Raw
+output is in the desktop's `~/hive-logs/s3r/`. Images, run exports, the truth recording, the attempt logs and the
+bring-up logs are on the laptop under `~/.hive-remote/evidence/desktop/s3r-*`: 35 files, each with its sha256 in
+`s3r-SHA256SUMS.txt`. `sha256sum -c` gives 35 of 35 OK on both machines.
+
+**Result: PASS on mission try 1 of 3.** No SSH was open during gripper_01's pick, and tmux survived. The mission
+completed with all 4 steps succeeded.
+
+#### Bring-ups
+
+Three bring-ups, of the cap of 4. A failed bring-up did not use up a mission try. After each failed one,
+`scripts/hive_down.sh` restored the arena (src/agent porcelain empty) and closed the ports, and the next bring-up
+started from scratch.
+
+| Bring-up | Run | Result | Seen |
+|---|---|---|---|
+| 1 | `var/hive_up/20261201T215010Z` | NOT READY at watch, then at tracked | The first NOT READY was at watch (21:53:18Z): `teach route lidar_01 pickup_corridor refused at the watch pose (work_area 2.5 2.5): baseline is not stable: beam 29 varies by 0.104 m between 0.89 m and 2.75 m (> margin 0.1 m)`. This is the lidar-noise refusal in src/agent KNOWN_FLAKES (the 2026-11-29 gated run 6 row: one beam's max − min over the 0.1 m margin, in 2.4-4.7 % of teaches), so it counts as a bring-up flake. The run's own script then did a camera teach out of order (fixed, below). It saw 4 of the 7 marks, so the teach ended rc 1, and the marks were removed. `hive_up.sh --from camera` then ran watch again (route taught) and tracked. At tracked, `operator_tools goto 3.4 2.05` for gripper_01 aborted with status 6 after 14.5 s, at (2.47, 1.47), with pose age 2.98 s. gripper_01's Nav2 log has `Transform data too old when converting from map to odom`: the data was at 69.889 s and the transform at 68.513 s, so the peer localizer's map -> odom was 1.38 s old against a `transform_tolerance` of 0.5 s. Then `Failed to transform end pose to global frame`, and FollowPath and NavigateToPose aborted. It was not a planning failure: the controller took a new path every ~1 s up to the abort. lidar_01, at (2.57, 2.48), was not in the path; the car was 1.0 m straight ahead of it. Why the tracked pose stopped updating is not found, because the localizer log holds only its start line. Seen once, and not a KNOWN_FLAKES row. S3's three runs of the same goto succeeded in 22.6-23.4 s, and so did bring-up 3's (22.6 s). |
+| 2 | `var/hive_up/20261201T222422Z` | NOT READY at watch | `no watch pose for lidar_01 on this map: watch-pose: none of the 7 poses that see both ends of the route is clear of depth edges in the route window's band` (22:26:39Z). The outcome depends on the map. `docs/RUNBOOK.md` lists it with its remedy: `hive_down`, then `hive_up` (a new map). It counts as a bring-up flake. |
+| 3 | `var/hive_up/20261201T222725Z` | READY after the desktop camera teach | The first run was NOT READY only at camera (`checked, never taught here`, S3 finding 1). The map was at 97 % (lidar_01), and the watch pose was work_area (2.4, 1.5) with the route taught. The desktop teach from the emulator's ground truth was done as in S3: floor RMS 1.59 px, pickup_zone `522,193 443,171 244,170 190,193`, work_area taught. Then `hive_up.sh --from camera` gave `HIVE: READY` at 22:32:36Z, with all 7 ready checks PASS: gateway.fleet evidence emulated, bridge round trip OK 532 ms, gripper_01 localization ok. Image: `s3r-t3-floor-marks.png`. |
+
+The camera teach in bring-up 1 was out of order. The step script taught after any NOT READY, so it ran the teach on a
+NOT READY at watch. The script now runs the teach and `--from camera` only when the NOT READY is camera's `checked,
+never taught here`. Any other stage stops the script, and the next step is `hive_down` and a fresh `hive_up`
+(`s3r-cycle.sh`).
+
+#### The SSH drop (try 1)
+
+The truth recorder was `src/agent/scripts/a10_probe.py watch --hz 2 --car gripper_01`. It is read-only: no legs, no
+set-pose. It ran in tmux `s3rtruth` from 22:33:04Z to 22:39:25Z, which is the mission plus 5 minutes, and recorded
+760 truth samples. Before the mission, the world truth had red_block_1 at (3.4, 2.4).
+
+"pick up the red block" ran from the headless browser: `run-9eb41744`, `m2-2215f4`, started 22:33:30.8Z.
+- The browser clicked Approve & run (843 ms), then Approve rev 2 (22:33:33.9Z). The driver ran in tmux
+  `s3rbrowser` and the mission steps in tmux `s3rdrop`.
+- The laptop held one SSH session that polled `/api/exec/state` until `gripper_01 accepted t2.` (pick_object,
+  seq 44, 22:33:58.9Z). Then it closed that session: the last SSH ended at 22:33:59Z.
+- At 22:34:23Z and at 22:36:18Z the laptop had no `ssh.exe` and no established connection.
+- The laptop reconnected at 22:36:23Z, after 2 min 24 s. `tmux has-session` gave rc=0 for `up`, `hive`,
+  `s3rtruth`, `s3rbrowser` and `s3rdrop`.
+- The pick ran from 22:33:58.9Z to 22:34:19.4Z, all of it while no SSH was open.
+
+The mission ended `m2-2215f4 completed`: `Mission complete · 49 s · all 4 step(s) succeeded`.
+- Revision 1: inspect_area by camera_01 (0.5 s) and scan_route by lidar_01 (`clear`, 0.8 s).
+- Revision 2: navigate_to pickup_zone via pickup_corridor (23.8 s), then pick_object red_block_1 (20.5 s).
+- Timeline seq 45: `Possession confirmed: gripper_01 holds red_block_1.`
+- The export's `world.objects[0]` is red_block_1, `held_by gripper_01`, with evidence `obs-1` and `2.t2.a1-c28e`.
+- No recovery was proposed, so the Executive's recovery approval (S3 finding 5) did not come up.
+
+Images: `s3r-m1-drop-awaiting-approval.png`, `s3r-m1-drop-complete.png`. Exports: `s3r-m1-drop-export.json` (the
+UI's Export run), `s3r-m1-drop-export-api.json` and `s3r-m1-state-final.json`.
+
+The pick attempt `2.t2.a1-c28e` ended `succeeded` (held true, pickup_zone). None of the run's 4 attempt logs has a
+NOT_ARRIVED or a `not clear of the finger tips` line. The pick made three face turns (+0.130, +0.100 and −0.092 rad),
+two final-approach moves, the grasp and the back-off.
+
+The table below gives tracked vs truth at each pick read (`s3r-m1-truthcmp.txt`). The method is A12.3's truthcmp2:
+jaw centre 0.17 m, half width 0.045 m, final tolerance 0.02 m. Tracked is measured against the camera's spot
+(3.4035, 2.4054), and truth against the block's truth (3.4, 2.4). Each read uses the truth sample nearest in time,
+with |dt| at most 0.17 s here. MOVING means the truth wheels were turning at that sample. The last column is the tracked pose's
+error against truth in the car's frame (+along = ahead, +lateral = left).
+
+| Read | across, tracked / truth (m) | reach, tracked / truth (m) | tracked − truth, along / lateral (m) |
+|---|---|---|---|
+| locate | +0.122 / +0.077 | +0.398 / +0.388 | −0.016 / −0.019 |
+| arrival (MOVING) | +0.055 / +0.025 | +0.250 / +0.228 | −0.018 / −0.020 |
+| turn 1, +0.130 rad (MOVING) | +0.042 / −0.023 | +0.251 / +0.228 | −0.019 / −0.026 |
+| turn 2, +0.100 rad | −0.039 / −0.050 | +0.251 / +0.225 | −0.020 / −0.020 |
+| turn 3, −0.092 rad | +0.001 / −0.022 | +0.252 / +0.228 | −0.019 / −0.027 |
+| final approach 1 (MOVING) | +0.018 / −0.015 | +0.120 / +0.094 | −0.021 / −0.026 |
+| final approach 2: the final check (MOVING) | +0.012 / −0.012 | +0.001 / −0.028 | −0.023 / −0.027 |
+| grasp (MOVING) | +0.010 / −0.012 | −0.003 / −0.025 | −0.015 / −0.030 |
+| back off 1 | +0.021 / −0.016 | +0.129 / +0.105 | −0.019 / −0.029 |
+| back off 2 | +0.016 / −0.022 | +0.248 / +0.222 | −0.020 / −0.024 |
+
+From turn 3 on, across stayed well inside the jaw on both poses (truth |across| ≤ 0.022 m).
+
+The final check passed on the tracked pose: across +0.012, reach +0.001. On truth the reach was −0.028 m, outside the
+0.02 m tolerance, so a check on truth would have refused. The emulator's grasp still held the block.
+
+At every read, standing or moving, the tracked pose sat 0.015-0.023 m behind truth and 0.019-0.030 m to its right.
+Inferred, not verified: a steady offset in lidar_01's box fit from this watch pose, not timing. The A12.3 KNOWN_FLAKES
+row measures the across error only; this run's disagreement is along the heading.
+
+#### Stop and no orphans
+
+`scripts/hive_down.sh` ran after the try (22:39:52Z) and stopped the nav stacks of gripper_01 and lidar_01 and the
+fleet. It restored the arena to its snapshot (`src/agent: working tree clean`). Then this phase's tmux sessions were
+killed, and no tmux server is left.
+
+`ps aux | grep -E "server.py|hive_exec|bridge/server|ros2|vite|rosbridge|emulator|_ros2_daemon"` (plus `driver.mjs`
+and `a10_probe`) shows one process: `/usr/bin/python3 /usr/bin/x-terminal-emulator`.
+- It is the desktop session's own terminal. Its parent is `systemd --user`, and it started at 20:51:27Z, before this
+  phase's first bring-up. The pattern's `emulator` matches it.
+- This phase did not start it and did not touch it.
+- hive_down printed the same process under LEFTOVERS, so all three downs ended `HIVE: DOWN INCOMPLETE` (rc 1), on a
+  clean stop.
+
+Nothing listens on :9090, :9091-:9093, :5173, :8787, :8788, :8790, or on the browser driver's :9400.
+`PINS: OK` at `c958ddd` (`s3r-final-checks.txt`).
+
+At this phase's start, S3's headless browser driver was still running from 17:21Z: `node driver.mjs` on :9400, with
+the evidence directory `~/hive-e2e/s3`. S3's orphan grep does not match it. It was stopped with its `/quit`.
+
+#### S3 rerun findings (EMULATED)
+
+1. **hive_down counts a desktop session terminal as a leftover.** Its leftover match takes `x-terminal-emulator` (the
+   desktop session's terminal) for the chain's emulator, so a clean stop ends `HIVE: DOWN INCOMPLETE`. This is for
+   hive-system.
+2. **A tracked goto aborted on a stale map -> odom** (bring-up 1). The peer localizer's transform was 1.38 s old at the
+   abort, and the pose was 2.98 s old at the goto's end. The cause is not found. Seen once in 5 desktop runs of
+   that goto.
+3. **The tracked pose is off along the heading at the block.** At the final check, the tracked pose was about 0.02 m
+   behind truth, so truth's reach (−0.028 m) was outside the 0.02 m tolerance that the tracked pose passed. The
+   grasp held. This is the same tracked-pose limit as hive-agent's A12.3 row, but along the heading instead of
+   across. The camera-relative final approach phase covers both.
