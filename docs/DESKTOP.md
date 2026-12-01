@@ -3,6 +3,8 @@
 The desktop the real cars will be driven from, as S2 found it: every suite of the pinned set, then Hive on its own
 with the fake fleet and mock cars. No car was touched. Raw output stays on the desktop under `~/hive-logs/s2/`
 (not in any repo); the browser screenshots are on the laptop under `~/.hive-remote/evidence/desktop/s2-*.png`.
+The same day, after hive-agent's A12.2 fixed the first run's two src/agent failures, the src/agent pytest, baseline and
+isolation were run again on the new pin (`R-*.log`); the rest of S2 stands from the first run.
 
 ## The machine
 
@@ -22,8 +24,8 @@ with the fake fleet and mock cars. No car was touched. Raw output stays on the d
 
 | What | Stamp |
 |---|---|
-| hive-system | `main` `a3cbf0a`; `PINS: OK` |
-| Submodules | src/agent `9d7a858`, src/hive `b46e325`, ext/synapse `6f7b784`, ext/rosbridge_suite `94ac3a3` (2.7.1) |
+| hive-system | `main` `a3cbf0a` (first run), `f975d0a` (rerun, after A12.2); `PINS: OK` on each |
+| Submodules | src/agent `9d7a858` (first run), `cc6b9a4` (rerun); src/hive `b46e325`, ext/synapse `6f7b784`, ext/rosbridge_suite `94ac3a3` (2.7.1) |
 | Hive bridge core | `~/.hive-bridge/core` @corebrum/core 0.8.16, Synapse `6f7b784`, `corebrum-core-rosbridge-actions.v2.patch` |
 | AgenticROS build | `~/.hive-agenticros/build.json`: Synapse `6f7b784`, `corebrum-core-rosbridge-actions.v1.patch` + `hive-agent-external-actions.v2.patch`, node v22.23.5, pnpm 9.15.4, built 2026-12-01T13:35:37Z |
 | rosbridge overlay | `install/rosbridge_library`: 2.7.1 export of ext/rosbridge_suite + `action-client-on-executor.patch`, over deb 2.7.1-1noble.20261105.090242, built 2026-12-01T13:35:10Z; `ROSBRIDGE BUILD: OK`. The `rosbridge_websocket` executable stays the deb's |
@@ -44,21 +46,37 @@ Hive suites from `src/hive`, the agent's from `src/agent` (nvm, `/opt/ros/jazzy`
 | bridge origin-check | 5/5 | 5/5 | `5/5 passed` |
 | bridge `b_e2e` (`--out` outside the repo) | 12/12 | 12/12 | `12/12 passed` |
 | bridge timeout-check, `HIVE_BRIDGE_TIMEOUT_MARGIN_S=2` | 2/2 | 2/2 | `2/2 timeout checks passed` |
-| src/agent full pytest | 4548 | 4546 passed, 2 failed | `2 failed, 4546 passed in 575.58s` |
-| src/agent `scripts/hive_baseline.sh` | PASS | PASS | `HIVE BASELINE: PASS (fake fleet, core patch corebrum-core-rosbridge-actions.v2.patch; ...)` |
-| src/agent `scripts/check_isolation.sh` | PASS | PASS | `ISOLATION: PASS` |
+| src/agent full pytest, rerun on `cc6b9a4` | 4551 | 4551 passed, none skipped | `4551 passed in 533.10s (0:08:53)` |
+| src/agent `scripts/hive_baseline.sh`, rerun on `cc6b9a4` | PASS | PASS | `HIVE BASELINE: PASS (fake fleet, core patch corebrum-core-rosbridge-actions.v2.patch; ...)` |
+| src/agent `scripts/check_isolation.sh`, rerun on `cc6b9a4` | PASS | PASS | `ISOLATION: PASS` |
 
-The two src/agent failures:
+The rerun (11:32 to 11:42 local), from `src/agent` in one login shell with the account's `PATH` as it is
+(`python3` resolves to `~/.local/bin/python3`, without tornado: the condition that failed), nvm,
+`scripts/ros_local_env.sh`, then `~/hive_ws/install/setup.bash`:
+
+- `.venv/bin/python -m pip install --dry-run --no-index -r requirements.txt`: no `Would install` line; pydantic
+  2.14.4 (core 2.50.5) meets the new `pydantic>=2.13.4,<3`, so the `.venv` was not changed.
+- The four files A12.2 touched (`hive_agent/test/test_step_plan.py`, `scripts/tests/test_rosbridge_probe.py`,
+  `scripts/tests/test_car_bridges.py`, `scripts/tests/test_ros_env.py`): `119 passed in 44.49s`.
+- Full suite: `4551 tests collected`, `4551 passed in 533.10s`. The laptop skips two tests when `node` is not on
+  `PATH`; nvm puts it there, so here they ran.
+- Baseline (`env_fake_fleet.sh`, Cyclone): `HIVE BASELINE: PASS` with `check.mjs` 8/8; `ISOLATION: PASS`. Afterwards
+  porcelain was empty in hive-system and every submodule.
+
+The first run's two src/agent failures (on `9d7a858`: `2 failed, 4546 passed in 575.58s` of 4548), both fixed by
+A12.2 (hive-agent `bd1b63d`):
 
 - `scripts/tests/test_rosbridge_probe.py::test_silent_lidar_fails_then_a_healthy_stub_passes_through_a_real_rosbridge`:
   the environment, the desktop account's `python3` (finding 1). `ros2 launch rosbridge_server` died with
   `ModuleNotFoundError: No module named 'tornado'`, so `stub car and rosbridge did not come up in domain 62 on port 9162`
   (twice more on its own). With `~/.local/bin` taken off `PATH` it passes (`1 passed in 22.93s`; the whole file
-  `36 passed`).
+  `36 passed`). A12.2 has its fixture put `src/agent/.venv/bin` first on `PATH`; the rerun passes it with the
+  account's `PATH` unchanged.
 - `hive_agent/test/test_step_plan.py::test_plan_json_round_trip`: a real failure on the desktop's pydantic 2.14.4
   (core 2.50.5). `StepPlan.model_validate_json(p.model_dump_json())` raises `schema_ Extra inputs are not permitted`.
   It passes on the laptop's pydantic 2.13.4. src/agent `requirements.txt` pins only `mcp` and `rank_bm25`, so each
-  machine got the pydantic that was newest when its `.venv` was made (finding 2).
+  machine got the pydantic that was newest when its `.venv` was made (finding 2). A12.2 makes the test round-trip by
+  alias and pins `pydantic>=2.13.4,<3`; the rerun passes it on 2.14.4.
 
 ## Hive alone in the browser
 
@@ -121,10 +139,16 @@ temperature 0.2, top_p 0.8, top_k 20, seed 1234, num_ctx 12288.
    `car_bridges_up.sh` run on its own, `test_rosbridge_probe.py`. `hive_up.sh` is not affected: `fleet_up.sh` puts
    `src/agent/.venv/bin` first (system site packages, tornado 6.4) before it starts any rosbridge, and the fake fleet's
    `rosbridge_local` has `#!/usr/bin/python3`. The account's setup was not changed; run Python by hand with
-   `/usr/bin/python3` or with `~/.local/bin` off `PATH`.
+   `/usr/bin/python3` or with `~/.local/bin` off `PATH`. **src/agent's side fixed by A12.2** (hive-agent `bd1b63d`,
+   src/agent `cc6b9a4`): `test_rosbridge_probe.py`'s fixture and every src/agent script that starts a rosbridge
+   (`sim_up`, `a6_cancel_probe`, `car_bridges_up`, `emulators_up`) put `src/agent/.venv/bin` first on `PATH`. The
+   rerun, with this `PATH`, passes the probe test and the whole suite. Still open, same class: hive-system's
+   `tests/rosbridge/live_pairs.sh` starts its deb rosbridge with the caller's `python3`.
 2. **pydantic is not pinned for src/agent's `.venv`** (hive-agent, its own phase): the desktop has 2.14.4, the laptop
    2.13.4, and `test_plan_json_round_trip` fails on 2.14. Candidates: pin pydantic in `requirements.txt`, or have the
-   test and any `model_dump_json` round trip go `by_alias=True`.
+   test and any `model_dump_json` round trip go `by_alias=True`. **Fixed by A12.2** (hive-agent `bd1b63d`, both: the
+   test round-trips by alias, `requirements.txt` takes `pydantic>=2.13.4,<3`): on the desktop the pip dry run would
+   install nothing, and the rerun passes the test on 2.14.4.
 3. **`scripts/rosbridge_which.sh` through the `~/hive_ws` symlink** names the overlay's rosbridge on :9090 `other`:
    `lib.sh` resolves `HS_ROOT` with `pwd -P` (`~/hive_system`), while the process runs from `~/hive_ws/install/...`.
    Not changed in S2.
@@ -132,4 +156,5 @@ temperature 0.2, top_p 0.8, top_k 20, seed 1234, num_ctx 12288.
    corridor blocked), which is the right answer for that world; the gate's demo ran in the fixed world.
 5. After S2, `ps aux | grep -E "server.py|hive_exec|bridge/server|ros2|vite|rosbridge"` showed two `ros2-daemon`s
    (domains 77 and 62) that S2's runs had left; `ros2 daemon stop` on each, then nothing, and :9090, :8790, :5173,
-   :8787, :8788 free.
+   :8787, :8788 free. After the rerun the baseline had left one again (domain 77); stopped the same way, with the
+   same result.
