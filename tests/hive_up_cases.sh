@@ -135,8 +135,30 @@ expect "camera-teach: an image gone" 1 "its image 'runs/teach/f.png' is not in" 
 expect "camera-teach: floor and area" 0 "ok      teach.areas.work_area.camera_01 \(taught t1\)" "$PY" "$LIB" camera-teach "$TMP/a_ok.yaml" "$TMP/root" camera_01 laptop work_area
 expect "camera-teach of the laptop arena as committed (no floor teach)" 1 "MISSING teach.floors.camera_01" \
   "$PY" "$LIB" camera-teach "$ARENA" "$ROOT/src/agent" camera_01 laptop pickup_zone work_area
-expect "park: no best pose" 1 "observer_place found no best pose" "$PY" "$LIB" park "$(J p1 '{"best":null}')"
-expect "park: the best pose" 0 "^lidar_post 0.4 1.5$" "$PY" "$LIB" park "$(J p2 '{"best":{"zone":"lidar_post","pose":[0.4,1.5,0]}}')"
+# watch-pose fixtures (tests/fixtures/watch_pose): saved observer maps of the laptop arena, each with the
+# observer_place.py document ranked on it. i2: the I2 run whose best pose (2.5, 1.7) refused teach route 299/300
+# (post_1's edge inside the band); a11_edge_near: an A11 map whose best is clear at its own spot only;
+# a10_sparse: an A10 map with gaps in its walls (no pose clear).
+WP="$ROOT/tests/fixtures/watch_pose"
+AG="$ROOT/src/agent"
+"$PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); d["best"]["pose"]=[0.5,1.6]; print(json.dumps(d))' "$WP/i2/place.json" >"$TMP/wp_moved.json"
+expect "watch-pose: no best pose" 1 "observer_place found no best pose" "$PY" "$LIB" watch-pose "$AG" "$(J p1 '{"best":null}')" "$WP/i2/observer_map"
+expect "watch-pose: not an observer_place document" 2 "not an observer_place document" \
+  "$PY" "$LIB" watch-pose "$AG" "$(J p2 '{"best":{"zone":"lidar_post","pose":[0.4,1.5,0]}}')" "$WP/i2/observer_map"
+expect "watch-pose: a map that is not the one ranked" 1 "is not the map observer_place ranked" \
+  "$PY" "$LIB" watch-pose "$AG" "$WP/i2/place.json" "$WP/a11_edge_near/observer_map"
+expect "watch-pose: a best pose its own ranking does not put first" 1 "is not observer_place's best, work_area \(0.5, 1.6\)" \
+  "$PY" "$LIB" watch-pose "$AG" "$TMP/wp_moved.json" "$WP/i2/observer_map"
+expect "watch-pose: no pose clear of edges (a10_sparse)" 1 "none of the 157 poses that see both ends" \
+  "$PY" "$LIB" watch-pose "$AG" "$WP/a10_sparse/place.json" "$WP/a10_sparse/observer_map"
+expect "watch-pose: the I2 best (2.5, 1.7) skipped for post_1's edge" 0 "^skipped work_area \(2.5, 1.7\), rank 1 of 37" \
+  "$PY" "$LIB" watch-pose "$AG" "$WP/i2/place.json" "$WP/i2/observer_map"
+expect "watch-pose: the I2 map's clear pose (last line)" 0 "^work_area 2.4 1.4$" \
+  "$PY" "$LIB" watch-pose "$AG" "$WP/i2/place.json" "$WP/i2/observer_map"
+expect "watch-pose: clear at its own spot only, said so (a11_edge_near)" 0 "clear at its own spot only .*teach route may refuse" \
+  "$PY" "$LIB" watch-pose "$AG" "$WP/a11_edge_near/place.json" "$WP/a11_edge_near/observer_map"
+expect "watch-pose: a11_edge_near's pose (last line)" 0 "^work_area 2.4 1.6$" \
+  "$PY" "$LIB" watch-pose "$AG" "$WP/a11_edge_near/place.json" "$WP/a11_edge_near/observer_map"
 expect "caps: an unknown car" 1 "ghost_01" "$PY" "$LIB" caps "$ROOT/src/agent" ghost_01 laptop
 expect "caps: lidar_01 on the laptop" 0 "^[0-9.]+$" "$PY" "$LIB" caps "$ROOT/src/agent" lidar_01 laptop
 expect "hive_up_lib: a profile that is not one" 2 "is not laptop or desktop" "$PY" "$LIB" health "$(J h7 "$HOK")" lab

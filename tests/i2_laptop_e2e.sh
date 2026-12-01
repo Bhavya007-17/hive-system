@@ -36,6 +36,17 @@ TRACKED=gripper_01
 MARKS=("2.6,2.75" "3.2,2.85" "3.7,2.6" "3.8,2.25" "2.9,2.3" "3.5,2.05" "3.1,2.0")
 PAT='hive_agent|hive-agent|nav2|slam_toolbox|rosbridge|emulator|car_stack|car_bridge|cmd_guard|peer_local|track_up|nav_up|fleet_up|supervisor|controller_server|bt_navigator|map_saver|vite|hive_exec|bridge/server\.mjs|npm run hive|hive_run\.sh|scripts/hive\.mjs'
 export HIVE_FLEET=laptop
+# the operator's laptop shell, as A11's a11_selfcheck.sh had it: ROS from ros_local_env.sh (emu_ctl.py needs rclpy),
+# this workspace, node from nvm (teach floor's snapshot goes through the camera's AgenticROS client). The browser's
+# own venv runs without ROS's PYTHONPATH.
+# shellcheck source=/dev/null
+source "$AS/ros_local_env.sh"
+set +u
+# shellcheck source=/dev/null
+source "$HS_ROOT/install/setup.bash"
+# shellcheck source=/dev/null
+command -v node >/dev/null 2>&1 || { [ -s "$HOME/.nvm/nvm.sh" ] && source "$HOME/.nvm/nvm.sh" >/dev/null; }
+set -u
 
 mkdir -p "$OUT"
 exec > >(tee -a "$OUT/e2e.log") 2>&1
@@ -119,7 +130,7 @@ say "bring-up evidence: $RUN_DIR"
 # ------------------------------------------------------------------------------------------ b0. the Map tab
 say "===== b0: the Map tab (before any New run: one mission per run, and a New run clears the map)"
 echo "\$ tests/i2_browser.py map"
-"$BPY" "$HS_ROOT/tests/i2_browser.py" map --out "$OUT" 2>&1 | cut -c1-260; rc=${PIPESTATUS[0]}
+env -u PYTHONPATH "$BPY" "$HS_ROOT/tests/i2_browser.py" map --out "$OUT" 2>&1 | cut -c1-260; rc=${PIPESTATUS[0]}
 echo "\$ scripts/hive_up_lib.py map map.json laptop $OBSERVER"
 lib="$("$PY" "$HS_ROOT/scripts/hive_up_lib.py" map "$OUT/map.json" laptop "$OBSERVER" 2>&1)"; lrc=$?
 echo "$lib" | sed 's/^/      /'
@@ -165,7 +176,7 @@ mission() {  # name command judge...
   local name="$1" command="$2"; shift 2
   say "===== b: \"$command\" in the browser"
   echo "\$ tests/i2_browser.py mission --name $name --command \"$command\""
-  "$BPY" "$HS_ROOT/tests/i2_browser.py" mission --out "$OUT" --name "$name" --command "$command" --timeout 600 2>&1 \
+  env -u PYTHONPATH "$BPY" "$HS_ROOT/tests/i2_browser.py" mission --out "$OUT" --name "$name" --command "$command" --timeout 600 2>&1 \
     | cut -c1-260; local brc=${PIPESTATUS[0]}
   echo "\$ $*"
   local jout jrc

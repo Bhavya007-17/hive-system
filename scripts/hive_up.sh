@@ -23,7 +23,8 @@
 #            is empty).
 #   tracked  the tracked car on its start mark (desktop: the operator confirms it); track_up --at its start
 #            location --initial its start_poses mark; nav_up; operator_tools confirm; teach place at its start
-#            location; then operator_tools goto + teach place for each configured place.
+#            location; then operator_tools goto + teach place for each configured place; then operator_tools goto
+#            back to its start mark (the scene the route was taught on).
 #   camera   the camera's floor teach and areas exist for this profile (checked, never taught here; missing is
 #            NOT READY, with the teach commands to run).
 #   ready    one /<id>/execute_skill server per robot; fleet_control status: every robot available; the tracked
@@ -331,9 +332,14 @@ stage_watch() {
   step observer_place "$PY" "$AS/observer_place.py" "$TRACKED" --observer "$OBSERVER" --map "$RUN_DIR/observer_map" \
     --route "$ROUTE" --at "$TRACK_START_LOC" --initial "$TRK_INIT" --json "$RUN_DIR/place.json" </dev/null \
     || not_ready "observer_place.py found no pose for $OBSERVER to watch $ROUTE and $TRACKED from: $(tail -1 "$RUN_DIR/observer_place.log" | cut -c1-160) (on this map; scripts/hive_down.sh, then scripts/hive_up.sh maps again)"
-  local park; park="$("$PY" "$LIB" park "$RUN_DIR/place.json")" || not_ready "$park"
-  local zone x y; read -r zone x y <<<"$park"
-  ssay "the best watch pose: $zone x $x y $y yaw $OBS_PARK_YAW"
+  # observer_place ranks by what the observer sees of the route; watch-pose takes the first pose of that ranking
+  # whose route window holds no depth edge in its distance band on this map (a thin object's edge there reads hit
+  # or miss scan to scan, and teach route refuses whatever the noise: DECISIONS, I2). Its pose is its last line.
+  step watch_pose "$PY" "$LIB" watch-pose "$AGENT" "$RUN_DIR/place.json" "$RUN_DIR/observer_map" </dev/null \
+    || not_ready "no watch pose for $OBSERVER on this map: $(tail -1 "$RUN_DIR/watch_pose.log" | cut -c1-200) (scripts/hive_down.sh, then scripts/hive_up.sh maps again)"
+  local zone x y; read -r zone x y < <(tail -1 "$RUN_DIR/watch_pose.log")
+  [ -n "$y" ] || not_ready "watch-pose's last line is not 'zone x y': $(tail -1 "$RUN_DIR/watch_pose.log")"
+  ssay "the watch pose: $zone x $x y $y yaw $OBS_PARK_YAW"
   state_set OBS_MOVED 1
   step park_goto onobs "$PY" "$AS/operator_tools.py" goto "$x" "$y" "$OBS_PARK_YAW" --car "$OBSERVER" --out "$RUN_DIR/park_goto.json" \
     || not_ready "operator_tools goto $x $y for $OBSERVER failed"
@@ -350,9 +356,9 @@ stage_watch() {
   local -a RW; read -r -a RW <<<"$rw"
   [ "${#RW[@]}" -eq 6 ] || not_ready "route-window's last line is not --bearing F T --distance MIN MAX: '$rw'"
   operator_yes "the route $ROUTE is empty (nothing on it but the floor): its empty baseline is taught from the scans now"
-  # A refusal here is not retried: at a given pose it repeats (a thin object's edge inside the window's distance
-  # band reads hit or miss scan to scan), so the remedy is another map and so another best pose (DECISIONS, I2).
-  teach route "$OBSERVER" "$ROUTE" "${RW[@]}" || not_ready "teach route $OBSERVER $ROUTE refused at observer_place's best pose ($zone $x $y): $(grep '^teach: ' "$RUN_DIR/teach.log" | tail -1 | cut -c8-200). Nothing may move in the window, and a thin object's edge in it reads hit or miss scan to scan: clear the route, or scripts/hive_down.sh, then scripts/hive_up.sh (a new map ranks its own best pose)"
+  # Not retried here. At a pose clear of edges a refusal is scan noise (src/agent KNOWN_FLAKES, the teach route
+  # noise row), and --from watch teaches again; a second refusal at the same pose is not noise: a new map.
+  teach route "$OBSERVER" "$ROUTE" "${RW[@]}" || not_ready "teach route $OBSERVER $ROUTE refused at the watch pose ($zone $x $y): $(grep '^teach: ' "$RUN_DIR/teach.log" | tail -1 | cut -c8-200). Nothing may move in the window. At a pose clear of edges a refusal is scan noise (src/agent KNOWN_FLAKES): scripts/hive_up.sh --from watch teaches again; refused again there: scripts/hive_down.sh, then scripts/hive_up.sh (a new map)"
   ssay "$OBSERVER parked in $zone, place taught, its own navigate_to ok, route $ROUTE taught (${RW[*]})"
 }
 
@@ -392,7 +398,15 @@ stage_tracked() {
     step wait_loc ontrk "$PY" "$AS/operator_tools.py" wait-loc --ok true --timeout 8 </dev/null || not_ready "$TRACKED's localization not ok at $loc"
     teach place "$TRACKED" "$loc" || not_ready "teach place $TRACKED $loc failed"
   done
-  ssay "$TRACKED tracked by $OBSERVER, nav stack up, confirm drive seen, places taught: $TRACK_START_LOC ${PLACE_NAMES[*]}"
+  # back to its start mark: the watch stage taught the route's baseline with the car there, and a car resting at a
+  # place by the route (work_area's pose is at the window's end) reads the corridor blocked (DECISIONS, I2)
+  IFS=, read -r px py pyaw <<<"$TRK_INIT"
+  step "goto_$TRACK_START_LOC" ontrk "$PY" "$AS/operator_tools.py" goto "$px" "$py" "$pyaw" --car "$TRACKED" \
+    --out "$RUN_DIR/goto_$TRACK_START_LOC.json" || not_ready "operator_tools goto $TRACK_START_LOC (its start mark) for $TRACKED failed"
+  state_set TRK_AT "$TRACK_START_LOC"
+  step wait_loc ontrk "$PY" "$AS/operator_tools.py" wait-loc --ok true --timeout 8 </dev/null \
+    || not_ready "$TRACKED's localization not ok back on its start mark"
+  ssay "$TRACKED tracked by $OBSERVER, nav stack up, confirm drive seen, places taught: $TRACK_START_LOC ${PLACE_NAMES[*]}; back on its start mark ($TRK_INIT) in $TRACK_START_LOC"
 }
 
 CAMERA_OK=1
@@ -404,7 +418,7 @@ stage_camera() {
   if [ "$rc" -ne 0 ]; then
     CAMERA_OK=0
     REASONS+=("camera: $CAMERA's teach is missing or bad for this profile (above)")
-    ssay "NOT READY: checked, never taught here. As the operator, from src/agent (HIVE_FLEET=$PROFILE):"
+    ssay "NOT READY: checked, never taught here. As the operator, from src/agent (HIVE_FLEET=$PROFILE, node on PATH: source ~/.nvm/nvm.sh):"
     if ! echo "$out" | grep -q "^ok      teach.floors.$CAMERA "; then
       echo "      marks on the floor at known arena x,y in the camera's view, then:"
       echo "      scripts/hive-agent teach floor $CAMERA --snapshot-only"

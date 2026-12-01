@@ -6,7 +6,10 @@
     hive_up_lib.py camera-teach ARENA ROOT CAMERA PROFILE AREA...
                                                      teach.floors.CAMERA and teach.areas.AREA.CAMERA exist, are of
                                                      PROFILE and their images are in ROOT; prints one line each
-    hive_up_lib.py park PLACE_JSON                   "zone x y" of observer_place.py's best pose
+    hive_up_lib.py watch-pose ROOT PLACE_JSON MAP_STEM
+                                                     the observer's watch pose, "zone x y" last: observer_place.py's
+                                                     ranking (PLACE_JSON, of the map MAP_STEM) and the first pose
+                                                     clear of depth edges in the route window's band on that map
     hive_up_lib.py caps ROOT CAR PROFILE             the car's v_max_mps (its body's cap, for a MOTION REQUEST)
     hive_up_lib.py map MAP_JSON PROFILE OBSERVER     GET /api/exec/map: the observer's map_area record, of the
                                                      profile's evidence, known_fraction within 0.01 of coverage
@@ -24,6 +27,16 @@ from pathlib import Path
 PROFILE_EVIDENCE = {"laptop": "emulated", "desktop": "real"}
 AGENT_KIND = "hive_agent"
 KNOWN_TOL = 0.01
+# watch-pose: teach route refuses a beam whose scans spread more than EDGE_JUMP_M and caps ranges at the band's far
+# edge + CAP_M (src/agent hive_agent cli.py); the band and bearings are operator_tools route-window's (ZONE_BUFFER_M
+# its --zone-buffer default). POSE_SLACK_M: the laser's mount offset and the arrival error.
+EDGE_JUMP_M = 0.10
+CAP_M = 0.10
+NEAR_SLACK_M = 0.10
+RAY_STEP_DEG = 0.25
+POSE_SLACK_M = 0.06
+ZONE_BUFFER_M = 0.3
+SHOW_SKIPPED = 5
 
 
 class Usage(Exception):
@@ -95,12 +108,113 @@ def camera_teach(arena, root, camera, profile, areas):
     return (0 if ok else 1), lines
 
 
-def park(doc):
+def _depth_edges(np, gd, ot, raw, wpts, x, y):
+    """(bearing_deg, range, next range, (dx, dy)) of every depth edge in the route window's distance band seen from
+    (x, y) and from the four points POSE_SLACK_M around it: rays RAY_STEP_DEG apart across the window's bearings, cast
+    on the observer's own map (an occupied cell is a return, off the map none), each range as teach route uses it (a
+    return nearer than the band dropped, the far side capped at far + CAP_M), an edge where neighbours differ by more
+    than EDGE_JUMP_M. The world frame throughout: route_window gets yaw 0, so its bearings are world bearings."""
+    meta, res = raw.meta, raw.meta.resolution
+    out = []
+    for dx, dy in ((0.0, 0.0), (POSE_SLACK_M, 0.0), (-POSE_SLACK_M, 0.0), (0.0, POSE_SLACK_M), (0.0, -POSE_SLACK_M)):
+        lx, ly = x + dx, y + dy
+        a0, a1, near, far = ot.route_window(wpts, (lx, ly, 0.0))
+        cap = far + CAP_M
+        deg = a0 + np.arange(0.0, (a1 - a0) % 360.0 + 1e-9, RAY_STEP_DEG)
+        t = np.arange(0.0, cap + 0.3, res / 4.0)
+        xs = lx + np.outer(np.cos(np.radians(deg)), t)
+        ys = ly + np.outer(np.sin(np.radians(deg)), t)
+        mx = np.floor((xs - meta.origin_x) / res).astype(int)
+        my = np.floor((ys - meta.origin_y) / res).astype(int)
+        inside = (mx >= 0) & (my >= 0) & (mx < meta.width) & (my < meta.height)
+        cell = np.full(mx.shape, gd.UNKNOWN, dtype=np.int16)
+        cell[inside] = raw.data[my[inside], mx[inside]]
+        first_off = np.where((~inside).any(axis=1), (~inside).argmax(axis=1), t.size)
+        occ = (cell == gd.OCCUPIED) & (np.arange(t.size)[None, :] < first_off[:, None])
+        r = np.where(occ.any(axis=1), t[occ.argmax(axis=1)], np.inf)
+        v = np.where(r < near - NEAR_SLACK_M, np.nan, np.minimum(r, cap))
+        for i in np.nonzero(np.abs(np.diff(v)) > EDGE_JUMP_M)[0]:
+            out.append((float(deg[i]), float(r[i]), float(r[i + 1]), (dx, dy)))
+    return out
+
+
+def watch_pose(root, doc, stem):
+    """The observer's watch pose: observer_place's own ranking (every candidate that sees both ends of the route, in
+    its order), the first clear of depth edges in the route window's band (_depth_edges) at it and around it; else the
+    first clear at its own spot only (said so); else none. A thin object's silhouette edge in that band reads hit or
+    miss scan to scan, so teach route refuses there whatever the scan noise (DECISIONS, I2)."""
     best = doc.get("best") or {}
     pose = best.get("pose") or []
     if not best.get("zone") or len(pose) < 2:
         return 1, [f"observer_place found no best pose: {json.dumps(doc.get('best'))}"]
-    return 0, [f"{best['zone']} {pose[0]:g} {pose[1]:g}"]
+    import hashlib
+    import math
+
+    try:
+        sha = hashlib.sha256(Path(f"{stem}.pgm").read_bytes()).hexdigest()
+        tracked, observer, profile = doc["tracked"], doc["observer"], doc["profile"]
+        route_id, to, path = doc["route"]["id"], doc["route"]["to"], [tuple(p) for p in doc["route"]["path"]]
+        ini, free_radius, route_clear = doc["initial"], doc["free_radius_m"], doc["route_clearance_m"]
+        coast = doc["coast_m"]
+    except OSError as exc:
+        raise Usage(f"{stem}.pgm: {exc}") from exc
+    except (KeyError, TypeError) as exc:
+        raise Usage(f"not an observer_place document (no {exc})") from exc
+    if sha != (doc.get("map") or {}).get("pgm_sha256"):
+        return 1, [f"{stem}.pgm is not the map observer_place ranked ({(doc.get('map') or {}).get('stem')})"]
+    sys.path.insert(0, str(Path(root) / "scripts"))
+    import numpy as np
+    import observer_place as op  # noqa: E402  (src/agent's own ranking; it puts hive_agent, hive_car_stack on the path)
+    import operator_tools as ot  # noqa: E402  (src/agent's route-window, as the watch stage runs it)
+
+    gd = op.gd
+    try:
+        tb = op.track_params.build(root, tracked, observer, profile)["tracked_box"]
+        _, zones, routes = op._arena(root, profile)
+        start = routes[route_id]["from"]
+        raw = gd.load_map(str(stem))
+        wpts = ot.between_zones(op.samples(path, op.SAMPLE_STEP_M), [zones[start], zones[to]], ZONE_BUFFER_M)
+    except (op.PlaceError, op.track_params.TrackParamsError, gd.MapFileError, KeyError) as exc:
+        return 1, [f"watch-pose: {exc}"]
+    grid = op.cleared(raw, op.tc.Box(tb["length_m"], tb["width_m"]), (ini["x"], ini["y"], ini["yaw"]),
+                      ini["cleared_margin_m"])
+    counted = [p for p in op.samples(path, op.SAMPLE_STEP_M) if grid.value_at(*p) == gd.FREE]
+    rows = []
+    for zone, rect in zones.items():
+        for x, y in op.lattice(rect, op.LATTICE_M):
+            if op.distance_to_path(path, x, y) < route_clear or not op.fits(grid, x, y, free_radius):
+                continue
+            seen = [op.sight(grid, (x, y), p) for p in counted]
+            ends, gap = op.gaps(counted, seen)
+            if ends:
+                far = max(math.hypot(p[0] - x, p[1] - y) for p in counted)
+                rows.append((round(gap, 9), -seen.count("visible"), far, zone, x, y))
+    rows.sort()
+    if not rows or rows[0][3] != best["zone"] or math.dist(rows[0][4:], pose[:2]) > 1e-6:
+        first = f"{rows[0][3]} ({rows[0][4]:g}, {rows[0][5]:g})" if rows else "none"
+        return 1, [f"watch-pose: its ranking's first pose, {first}, is not observer_place's best, {best['zone']} "
+                   f"({pose[0]:g}, {pose[1]:g}): has src/agent's observer_place changed?"]
+    lines, fallback = [], None
+    for n, (gap, _, _, zone, x, y) in enumerate(rows, 1):
+        found = _depth_edges(np, gd, ot, raw, wpts, x, y)
+        where = f"{zone} ({x:g}, {y:g}), rank {n} of {len(rows)} that see both ends (gap {gap:.3f} m, coast {coast:.3f} m)"
+        if not found:
+            return 0, lines + [f"watch pose: {where}: no depth edge in the route window's band from it or "
+                               f"{POSE_SLACK_M:g} m around it", f"{zone} {x:g} {y:g}"]
+        if fallback is None and not any(e[3] == (0.0, 0.0) for e in found):
+            fallback = (where, zone, x, y, len(found))
+        if n <= SHOW_SKIPPED:
+            a, r0, r1, (dx, dy) = found[0]
+            lines.append(f"skipped {where}: {len(found)} depth edges in the band, first at {a:.1f} deg {r0:.2f}|"
+                         f"{r1:.2f} m (from {dx:+.2f},{dy:+.2f})")
+    if fallback:
+        where, zone, x, y, k = fallback
+        return 0, lines + [f"watch pose: {where}: no pose is clear of depth edges {POSE_SLACK_M:g} m around it; "
+                           f"this one is clear at its own spot only ({k} edges around it): teach route may refuse "
+                           "there", f"{zone} {x:g} {y:g}"]
+    return 1, lines + [f"watch-pose: none of the {len(rows)} poses that see both ends of the route is clear of depth "
+                       "edges in the route window's band (a thin object's edge there reads hit or miss scan to scan, "
+                       "so teach route refuses)"]
 
 
 def caps(root, car, profile):
@@ -188,7 +302,7 @@ def main(argv):
     if not argv:
         raise Usage("no command")
     cmd, args = argv[0], argv[1:]
-    need = {"start-pose": 2, "names": 2, "camera-teach": 4, "park": 1, "caps": 3, "map": 3, "health": 2,
+    need = {"start-pose": 2, "names": 2, "camera-teach": 4, "watch-pose": 3, "caps": 3, "map": 3, "health": 2,
             "status": 2}
     if cmd not in need or len(args) < need[cmd]:
         raise Usage(f"usage: see {Path(__file__).name} --help")
@@ -200,8 +314,8 @@ def main(argv):
         return names(_yaml(args[0]), args[1:])
     if cmd == "camera-teach":
         return camera_teach(_yaml(args[0]), args[1], args[2], args[3], args[4:])
-    if cmd == "park":
-        return park(_json(args[0]))
+    if cmd == "watch-pose":
+        return watch_pose(args[0], _json(args[1]), args[2])
     if cmd == "caps":
         return caps(args[0], args[1], args[2])
     if cmd == "map":

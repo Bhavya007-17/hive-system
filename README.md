@@ -14,7 +14,7 @@ workspace for the desktop, the rosbridge race at the seam, the bring-up) lives h
 | `scripts/` | this repo | `pins_check.sh`, `rosbridge_pins.sh`, `rosbridge_build.sh`, `rosbridge_which.sh`, `env_fake_fleet.sh`, `setup.sh`; `hive_up.sh` and `hive_down.sh` (one command up, one down), `hive_run.sh`, `hive_up_lib.py`, `bridge_conformance.mjs` |
 | `config/` | this repo | `hive_up.<profile>.env`: the operator's data `hive_up.sh` reads (robots, roles, start locations, places) |
 | `patches/rosbridge/` | this repo | `action-client-on-executor.patch`, pinned by sha256 in `scripts/rosbridge_pins.sh` |
-| `tests/` | this repo | `pins_check_cases.sh`; `rosbridge/`: the stress test and the live pairs of the rosbridge race; `hive_up_cases.sh`; `i2_laptop_e2e.sh` + `i2_browser.py`, the I2 laptop end to end |
+| `tests/` | this repo | `pins_check_cases.sh`; `rosbridge/`: the stress test and the live pairs of the rosbridge race; `hive_up_cases.sh` + `fixtures/watch_pose/` (saved observer maps); `i2_laptop_e2e.sh` + `i2_browser.py`, the I2 laptop end to end |
 | `docs/NETWORK.md` | this repo | domains, DDS ports, peers and firewall rules for the real cars |
 | `docs/RUNBOOK.md` | this repo | the desktop's runbook: start marks, stages and prompts, missions, approvals, stops, failure codes |
 

@@ -71,8 +71,8 @@ On the desktop, hive_up runs inside tmux session `hive_up`, so its prompts can b
 | `observer` | `lidar_01`'s nav stack, its localization ok, place `lidar_post` taught on its start mark | `lidar_01 stands on its start mark ...` (yes) |
 | `hive` | `npm run hive -- --agents --no-open` in tmux session `hive` (log `~/hive-logs/hive_<utc>.log`), waits for :5173 :8787 :8788 :8790 and `/api/exec/health` ready | none |
 | `map` | "map the arena" through the Executive (see below); the Map tab's record checked; `lidar_01`'s map saved | `OPERATOR: open the Hive UI ... type: map the arena ... Approve it` |
-| `watch` | `observer_place.py` picks the best pose to watch `pickup_corridor` and `gripper_01`; `lidar_01` goes there (`operator_tools goto`); place taught; `lidar_01`'s own `navigate_to` back to that place; `route-window`; route `pickup_corridor` taught from the empty scans | `MOTION REQUEST: lidar_01 navigate_to ...` (go); `the route pickup_corridor is empty` (yes) |
-| `tracked` | `track_up --at dropoff_zone --initial <start mark>`; `gripper_01`'s nav stack; `operator_tools confirm` (the confirm drive the tracker must see); place `dropoff_zone` taught; for each place the missions use, `operator_tools goto` and teach place | `gripper_01 stands on its start mark ...` (yes); each `operator_tools` drive prints its own MOTION REQUEST (go) |
+| `watch` | `observer_place.py` ranks the poses to watch `pickup_corridor` and `gripper_01` from; `hive_up_lib.py watch-pose` takes the first whose route window holds no depth edge in its distance band on `lidar_01`'s map (see below); `lidar_01` goes there (`operator_tools goto`); place taught; `lidar_01`'s own `navigate_to` back to that place; `route-window`; route `pickup_corridor` taught from the empty scans | `MOTION REQUEST: lidar_01 navigate_to ...` (go); `the route pickup_corridor is empty` (yes) |
+| `tracked` | `track_up --at dropoff_zone --initial <start mark>`; `gripper_01`'s nav stack; `operator_tools confirm` (the confirm drive the tracker must see); place `dropoff_zone` taught; for each place the missions use, `operator_tools goto` and teach place; then `operator_tools goto` back to its start mark, where the watch stage taught the route (a car left at `work_area` stands at the route window's end and the corridor reads blocked) | `gripper_01 stands on its start mark ...` (yes); each `operator_tools` drive prints its own MOTION REQUEST (go) |
 | `camera` | `teach.floors.camera_01` and `teach.areas.{pickup_zone,work_area}.camera_01` exist, are of this profile and have their images. **Checked, never taught.** A missing one is NOT READY, with the teach commands to run. | none |
 | `ready` | the READY checks (below) | none |
 
@@ -97,11 +97,22 @@ Then run `scripts/hive_up.sh --from map`. hive_up refuses `map` and `watch` with
 
 On the laptop, a car that has left its start mark cannot be carried back. So a re-run of `observer` or `tracked` after it moved is refused: run `scripts/hive_down.sh`, then `scripts/hive_up.sh`.
 
+### The watch pose
+
+`teach route` keeps a beam only if its scans agree within 0.1 m. Where a thin object's edge (a post's side) lies inside the route window's distance band, its beams read the post on one scan and the wall behind it on the next, and teach refuses at that pose every time. So the watch pose is not simply observer_place's best: `watch-pose` walks observer_place's ranking and takes the first pose whose window, ray-cast on the observer's saved map from the pose and 0.06 m around it, has no such edge. Its reasons are in `var/hive_up/<run>/watch_pose.log`.
+
+| hive_up says | do |
+|---|---|
+| `observer_place.py found no pose ...` or `no watch pose for lidar_01 on this map` | `scripts/hive_down.sh`, then `scripts/hive_up.sh` (a new map) |
+| `watch pose: ... clear at its own spot only ... teach route may refuse there` | nothing yet; if teach refuses, as below |
+| `teach route lidar_01 pickup_corridor refused at the watch pose` | check that nothing stands or moves on the route; then `scripts/hive_up.sh --from watch` once (scan noise, src/agent KNOWN_FLAKES); refused again: `scripts/hive_down.sh`, then `scripts/hive_up.sh` |
+
 ### The camera's teach (when hive_up says NOT READY at camera)
 
-The camera stage prints the commands. From `src/agent`:
+The camera stage prints the commands. From `src/agent`, in a shell with node on PATH (the snapshot goes through the camera's AgenticROS client):
 
 ```bash
+source ~/.nvm/nvm.sh
 scripts/hive-agent teach floor camera_01 --snapshot-only
 # lay the floor marks; the snapshot lists them left to right
 scripts/hive-agent teach floor camera_01 --snapshot <the PNG it wrote> --marks "x,y x,y ..."

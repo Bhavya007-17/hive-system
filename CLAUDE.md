@@ -22,7 +22,8 @@ Read `README.md` for what it is, `PROGRESS.md` for where the phases stand and `D
 | `scripts/hive_up.sh` | one command up (I2): stages fleet, observer, hive, map, watch, tracked, camera, ready; `HIVE: READY\|NOT READY`; `--from STAGE`; state in `var/hive_up/current.env` | |
 | `scripts/hive_down.sh` | one command down: what the bring-up started, in order; leftovers printed, never killed; `HIVE: DOWN\|DOWN INCOMPLETE` | |
 | `scripts/hive_run.sh` | Hive in tmux session `hive` (`npm run hive -- --agents --no-open`, `HIVE_DEFAULT_PLANNER` baseline) | |
-| `scripts/hive_up_lib.py` | hive_up's arena reader (start_poses, zones, routes, teach only), caps and park | |
+| `scripts/hive_up_lib.py` | hive_up's arena reader (start_poses, zones, routes, teach only), caps, and `watch-pose` (observer_place's ranking with hive-agent's own functions, read only, plus the band-edge rule) | the band-edge rule moves to hive-agent's observer_place when its phase fixes it |
+| `tests/fixtures/watch_pose/` | saved laptop observer maps, each with its observer_place document, for `watch-pose`'s cases | |
 | `scripts/bridge_conformance.mjs` | one conformance_hold round trip through Hive's bridge; `BRIDGE ROUND TRIP: OK\|FAIL` | |
 | `config/hive_up.<profile>.env` | the operator's data for hive_up | the operator's |
 | `tests/pins_check_cases.sh` | the bad cases of `pins_check.sh`, in a scratch clone | |
