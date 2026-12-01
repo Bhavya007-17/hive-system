@@ -8,3 +8,5 @@
 /fixtures/
 # This repo's scripts: the rosbridge source export, its colcon build base, runs
 /var/
+# Python bytecode (tests/i2_browser.py, scripts/hive_up_lib.py)
+__pycache__/

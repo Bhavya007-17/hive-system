@@ -11,10 +11,12 @@ workspace for the desktop, the rosbridge race at the seam, the bring-up) lives h
 | `src/hive` | [eshaqam23/hive](https://github.com/eshaqam23/hive) | the Hive app, Executive and bridge (never changed from here) |
 | `ext/synapse` | [Corebrum/corebrum-synapse](https://github.com/Corebrum/corebrum-synapse) | Synapse, the source of Hive's bridge core |
 | `ext/rosbridge_suite` | [RobotWebTools/rosbridge_suite](https://github.com/RobotWebTools/rosbridge_suite) | tag 2.7.1, the source of the rosbridge overlay |
-| `scripts/` | this repo | `pins_check.sh`, `rosbridge_pins.sh`, `rosbridge_build.sh`, `rosbridge_which.sh`, `env_fake_fleet.sh`, `setup.sh` |
+| `scripts/` | this repo | `pins_check.sh`, `rosbridge_pins.sh`, `rosbridge_build.sh`, `rosbridge_which.sh`, `env_fake_fleet.sh`, `setup.sh`; `hive_up.sh` and `hive_down.sh` (one command up, one down), `hive_run.sh`, `hive_up_lib.py`, `bridge_conformance.mjs` |
+| `config/` | this repo | `hive_up.<profile>.env`: the operator's data `hive_up.sh` reads (robots, roles, start locations, places) |
 | `patches/rosbridge/` | this repo | `action-client-on-executor.patch`, pinned by sha256 in `scripts/rosbridge_pins.sh` |
-| `tests/` | this repo | `pins_check_cases.sh`; `rosbridge/`: the stress test and the live pairs of the rosbridge race |
+| `tests/` | this repo | `pins_check_cases.sh`; `rosbridge/`: the stress test and the live pairs of the rosbridge race; `hive_up_cases.sh`; `i2_laptop_e2e.sh` + `i2_browser.py`, the I2 laptop end to end |
 | `docs/NETWORK.md` | this repo | domains, DDS ports, peers and firewall rules for the real cars |
+| `docs/RUNBOOK.md` | this repo | the desktop's runbook: start marks, stages and prompts, missions, approvals, stops, failure codes |
 
 ## Set up a machine
 
@@ -73,6 +75,17 @@ source scripts/env_fake_fleet.sh
 src/agent/scripts/hive_baseline.sh                         # HIVE BASELINE: PASS
 cd src/hive && HIVE_ROS_WS=~/hive_ws npm run hive          # Hive's own run; its fake fleet defaults to ~/hive_ros_ws
 ```
+
+## One command up, one down
+
+```bash
+HIVE_FLEET=laptop scripts/hive_up.sh    # fleet, observer, hive, map, watch, tracked, camera, ready
+scripts/hive_down.sh                    # what that bring-up started, and nothing else
+```
+
+`hive_up.sh` ends `HIVE: READY` only when every ready check passed, else `HIVE: NOT READY` with each reason;
+`--from STAGE` runs a stage again. On the laptop it refuses while `systemd-timesyncd` runs. `HIVE_FLEET=desktop`
+runs in tmux session `hive_up` and waits for the operator: `docs/RUNBOOK.md`.
 
 ## Order
 

@@ -19,9 +19,18 @@ Read `README.md` for what it is, `PROGRESS.md` for where the phases stand and `D
 | `scripts/rosbridge_which.sh` | which `rosbridge_library` the rosbridge on a port runs | |
 | `scripts/env_fake_fleet.sh` | sourced before Hive's fake fleet starts: `CYCLONEDDS_URI` on loopback (Hive 959223b's value) | delete it when `HIVE_COMMIT` contains 959223b |
 | `scripts/setup.sh` | a machine from a recursive clone; `SETUP: OK\|FAIL`, `--check` installs nothing | |
+| `scripts/hive_up.sh` | one command up (I2): stages fleet, observer, hive, map, watch, tracked, camera, ready; `HIVE: READY\|NOT READY`; `--from STAGE`; state in `var/hive_up/current.env` | |
+| `scripts/hive_down.sh` | one command down: what the bring-up started, in order; leftovers printed, never killed; `HIVE: DOWN\|DOWN INCOMPLETE` | |
+| `scripts/hive_run.sh` | Hive in tmux session `hive` (`npm run hive -- --agents --no-open`, `HIVE_DEFAULT_PLANNER` baseline) | |
+| `scripts/hive_up_lib.py` | hive_up's arena reader (start_poses, zones, routes, teach only), caps and park | |
+| `scripts/bridge_conformance.mjs` | one conformance_hold round trip through Hive's bridge; `BRIDGE ROUND TRIP: OK\|FAIL` | |
+| `config/hive_up.<profile>.env` | the operator's data for hive_up | the operator's |
 | `tests/pins_check_cases.sh` | the bad cases of `pins_check.sh`, in a scratch clone | |
 | `tests/rosbridge/` | `stress.sh` + `test_stress_action_clients.py` (stock red, overlay green); `live_pairs.sh` + `pairs.mjs` (K goal pairs against the conformance fleet) | |
+| `tests/hive_up_cases.sh` | hive_up and hive_down's refusals and lib cases, offline; `HIVE_UP CASES: OK n/n` | |
+| `tests/i2_laptop_e2e.sh`, `tests/i2_browser.py` | the I2 laptop end to end (emulated cars, headless browser) | |
 | `docs/NETWORK.md` | domains, DDS ports, peers, firewall rules for the real cars | |
+| `docs/RUNBOOK.md` | the desktop's runbook | |
 | `build/ install/ log/` | colcon, ignored | |
 | `var/` | the overlay's source export and build base, test runs (`var/runs/`), ignored | |
 | `dev/` | A8's Hive clone: left alone and ignored | never |
@@ -40,6 +49,9 @@ Read `README.md` for what it is, `PROGRESS.md` for where the phases stand and `D
 - Falsification first: every check refuses a bad case before it passes a real one. Raw output at the gate.
 - One `DECISIONS.md` line per non-obvious choice. One `PROGRESS.md` row per phase, LAPTOP and DESKTOP gates.
 - Commits: `type: description` (feat, fix, refactor, docs, test, chore, perf, ci).
+- `hive_up.sh` and `hive_down.sh` never read emulator truth, never start emulators on the desktop profile, never
+  print READY while a robot is unavailable, and never approve a real-car plan without a MOTION REQUEST and "go".
+  Only the laptop harness (`tests/i2_*`) touches an emulator, to lay and lift the operator's floor marks.
 
 ## Laptop notes (Windows + WSL2 Ubuntu-24.04)
 
