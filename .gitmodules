@@ -1,0 +1,12 @@
+[submodule "src/agent"]
+	path = src/agent
+	url = https://github.com/Bhavya007-17/hive-agent
+[submodule "src/hive"]
+	path = src/hive
+	url = https://github.com/eshaqam23/hive.git
+[submodule "ext/synapse"]
+	path = ext/synapse
+	url = https://github.com/Corebrum/corebrum-synapse.git
+[submodule "ext/rosbridge_suite"]
+	path = ext/rosbridge_suite
+	url = https://github.com/RobotWebTools/rosbridge_suite

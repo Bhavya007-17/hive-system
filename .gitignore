@@ -1,0 +1,10 @@
+# colcon (build_ws.sh, the rosbridge overlay)
+/build/
+/install/
+/log/
+# A8's Hive clone, left alone (Phase I1)
+/dev/
+# Data written into the workspace by hive-agent phases, not code
+/fixtures/
+# This repo's scripts: the rosbridge source export, its colcon build base, runs
+/var/

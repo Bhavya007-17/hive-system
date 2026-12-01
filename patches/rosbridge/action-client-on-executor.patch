@@ -1,0 +1,75 @@
+hive-system patch for rosbridge_suite 2.7.1 (tag 2.7.1 = 94ac3a3a92b4e603df0e26441ce0152b484c9d57, the version of the
+installed ros-jazzy-rosbridge-library), rosbridge_library only. Written in hive-agent's first A12 attempt (branch
+a12-rosbridge-pin, f1a6fc1), owned by hive-system since Phase I1; built into ~/hive_ws/install by hive-system's
+scripts/rosbridge_build.sh from an export of ext/rosbridge_suite (the submodule itself is never patched).
+Protocol and send_action_goals_in_new_thread unchanged (the latter stays true).
+
+Seen (hive-agent KNOWN_FLAKES 2026-11-28 A10 g, 2026-11-29 A11 run 10): the fleet's :9090 rosbridge logged
+"send_action_goal to '/lidar_01/execute_skill' failed: Object of type 'NoneType' is not an instance of 'capsule'"
+while camera_01's goal was in flight: two ExecuteSkill goals sent at once by a mission's first stage, 3 s after the
+Executive's bridge connected to a freshly started fleet.
+
+Cause: ActionClientHandler.send_goal (internal/actions.py:192 and :202) constructs the rclpy ActionClient on the goal's
+own thread (send_action_goals_in_new_thread) and destroys it there, while the node's executor spins on another thread.
+Verified on 2.7.1 (tests/rosbridge/test_stress_action_clients.py, test_first_use_goals_at_once: 17 of 160 goals
+failed stock, 0 patched, in A12's first attempt; hive-system's own run is in PROGRESS.md): on the process's first goal of an action type, the rosidl metaclass's __import_type_support__ sets
+the action's _TYPE_SUPPORT before it imports the nested SendGoal / GetResult / FeedbackMessage type supports; rclpy's
+check_for_type_support imports only while _TYPE_SUPPORT is None, so a second goal thread constructs its client and
+sends its goal request while SendGoal_Request's _CONVERT_FROM_PY is still None. The same unserialized lifecycle races
+the executor's wait-set rebuild (upstream #1255, whose executor_helpers.py docstring names this TypeError), which is
+why 2.7.1 already routes service clients (services.call_service) and action servers through the executor.
+
+Fix: construct the client with run_on_executor and destroy it with schedule_on_executor (internal/executor_helpers.py,
+#1255), as call_service does: construction, and with it the type-support import, runs on the executor thread one
+at a time. The wait for the server, the goal and the wait for its result stay on the goal's thread.
+
+The diff below (from its first "--- a/" line to the end) has sha256
+059794606a1d3c1c12323906ccc10285920fd798f2cc16234218258a447efcc1 (ROSBRIDGE_PATCH_SHA256 in scripts/rosbridge_pins.sh);
+scripts/rosbridge_build.sh and scripts/pins_check.sh refuse any other.
+
+--- a/rosbridge_library/src/rosbridge_library/internal/actions.py
++++ b/rosbridge_library/src/rosbridge_library/internal/actions.py
+@@ -38,6 +38,7 @@
+ from rclpy.action import ActionClient
+ from rclpy.expand_topic_name import expand_topic_name
+ 
++from rosbridge_library.internal.executor_helpers import run_on_executor, schedule_on_executor
+ from rosbridge_library.internal.message_conversion import (
+     extract_values,
+     populate_instance,
+@@ -189,17 +190,24 @@
+         args_to_action_goal_instance(inst, args)
+ 
+         self.result = None
+-        client = ActionClient(node_handle, action_class, action_name)
+-        if not client.wait_for_server(timeout_sec=self.server_timeout_time):
+-            msg = "No action server available"
+-            raise Exception(msg)
+-        send_goal_future = client.send_goal_async(inst, feedback_callback=feedback_cb)  # type: ignore[arg-type]
+-        send_goal_future.add_done_callback(self.goal_response_cb)
+-
+-        while self.result is None:
+-            time.sleep(self.sleep_time)
+-
+-        client.destroy()
++        # The executor spins this node on another thread. Creating or destroying the client on this
++        # goal's thread races the executor's wait-set rebuild and can leave it holding a freed handle
++        # ("Object of type 'NoneType' is not an instance of 'capsule'"). Route both through the
++        # executor, as services.call_service and AdvertisedActionHandler already do (#1255).
++        client = run_on_executor(
++            node_handle, lambda: ActionClient(node_handle, action_class, action_name)
++        )
++        try:
++            if not client.wait_for_server(timeout_sec=self.server_timeout_time):
++                msg = "No action server available"
++                raise Exception(msg)
++            send_goal_future = client.send_goal_async(inst, feedback_callback=feedback_cb)  # type: ignore[arg-type]
++            send_goal_future.add_done_callback(self.goal_response_cb)
++
++            while self.result is None:
++                time.sleep(self.sleep_time)
++        finally:
++            schedule_on_executor(node_handle, client.destroy)
+ 
+         if isinstance(self.result, Exception):
+             raise self.result
