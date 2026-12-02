@@ -432,3 +432,140 @@ the evidence directory `~/hive-e2e/s3`. S3's orphan grep does not match it. It w
    behind truth, so truth's reach (−0.028 m) was outside the 0.02 m tolerance that the tracked pose passed. The
    grasp held. This is the same tracked-pose limit as hive-agent's A12.3 row, but along the heading instead of
    across. The camera-relative final approach phase covers both.
+
+## S4: the cars trust the desktop; Hive app checklist (2026-12-02), REAL, Hive app, not the agents
+
+Everything in this section is **REAL**: the camera car (domain 42), the LiDAR car (domain 43) and the gripper car
+(domain 44), wheels off the ground, driven from the Hive app on the desktop's screen while the user was at the cars.
+No agent fleet ran (`fleet_up.sh` and `hive_up.sh` were not used). Hive ran as `npm run hive -- --no-open` in tmux
+`hive` on hive-system `b350524` (submodules agent `448f055`, Hive `b46e325`, Synapse `6f7b784`, rosbridge `94ac3a3`),
+porcelain empty. Times are local (UTC-5). Raw output is in the desktop's `~/hive-logs/s4/`. Copies are on the laptop
+under `~/.hive-remote/evidence/desktop/s4-*`: 19 files, each with a sha256 in `s4-SHA256SUMS.txt`, and
+`sha256sum -c` gives 19 OK on both machines.
+
+### Network
+
+- Each car is a Pi with an ESP on USB, on the robot router's network.
+- The desktop is on the robot network through its wired NIC `enp42s0`: static `<desktop robot-network IP>`/24,
+  NetworkManager profile `hive-lan`, autoconnect yes. The campus Wi-Fi (`wlo1`) carries the laptop's SSH, so pulling
+  the robot cable (item 7) leaves SSH up.
+- Pings of up to 30,000 bytes (fragmented) to the camera and LiDAR cars came back, so fragmented DDS samples (images,
+  scans) pass.
+- The desktop's firewall: `systemctl is-active ufw` says `active`, while `/etc/ufw/ufw.conf` has `ENABLED=no`. Its
+  rules were not read (no sudo). DDS from all three cars arrived.
+- Hive's backend reaches each car from its own worker: Fast DDS, the car's `ROS_DOMAIN_ID`,
+  `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, `ROS_STATIC_PEERS=<car ip>`.
+- The desktop runs Ubuntu natively, so the Hyper-V rule of `docs/NETWORK.md` does not apply.
+- The laptop is no longer a peer of the cars. Each car names the desktop alone (`docs/NETWORK.md` now says so).
+
+### Trust lines
+
+As printed for the user to run on each Pi, with placeholders for the addresses:
+
+```bash
+# the camera car (domain 42)
+export ROS_DOMAIN_ID=42
+export ROS_STATIC_PEERS=<desktop robot-network IP>
+sudo ufw allow from <desktop robot-network IP> proto udp to any port 17900:18149
+
+# the LiDAR car (domain 43)
+export ROS_DOMAIN_ID=43
+export ROS_STATIC_PEERS=<desktop robot-network IP>
+sudo ufw allow from <desktop robot-network IP> proto udp to any port 18150:18399
+
+# the gripper car (domain 44)
+export ROS_DOMAIN_ID=44
+export ROS_STATIC_PEERS=<desktop robot-network IP>
+sudo ufw allow from <desktop robot-network IP> proto udp to any port 18400:18649
+```
+
+Then restart each car's launch so it takes the new environment. Reserve the desktop's and the three cars' addresses
+on the router, because a new DHCP lease silently breaks these lines.
+
+### Checklist
+
+| # | Item | Result | Notes | MB/s |
+|---|---|---|---|---|
+| 1 | Connect | PASS x3 | The camera, LiDAR and gripper cars connected from the app; link `stop: confirmed`, the car's report `0,1,0,1` | |
+| 2 | Drive 20% / 100% | PASS x3 | The camera car PASS. The LiDAR car PASS after car-side fixes: motor EMI made the hub disable its ESP's USB (`usb2-port1: disabled by hub (EMI?)`), esp_bridge `motor_commands` died on `SerialException: write failed: [Errno 5]`, and the ESP was stuck sending garbage at 9600, ignoring commands, until an RTS/EN reset. After a Pi reboot and a port fix, 20% and 100% ran clean with no EMI. The gripper car PASS | |
+| 3 | Stop confirmed | PASS | After a release the link goes `pending`, then `confirmed` about 50 ms later, with the car's report back at `0,1,0,1` | |
+| 4 | Sensor visible | PASS | Camera frames in the app. LiDAR scan points at about 7.3 Hz (stale at 16:43-16:47, before the LiDAR car's fixes). Gripper Open/Close (7 `control` calls about 18:00). A read-only check of the camera: `GET camera.mjpg` (it does not change the profile) got 55 frames in 4 s, 0.32 MB/s | |
+| 5 | MB/s per camera quality | PASS (measured) | As the app showed. Low and medium are near the expected rates. High is well under: about 6 fps, likely the limit of the cars' Wi-Fi. No profile was refused, so there is no parameter string | low 2 (expected 1.83), medium 5 (4.58), high 5.3 (13.8) |
+| 6 | No cross-talk | PASS | Two cars, then three: only the car driven moved | |
+| 7 | Wi-Fi drop | FAIL (car side) | The desktop's robot-network cable was unplugged while Forward 20% was held on the camera car. The car kept spinning until the cable was back, then stopped. The link: the car's last report at 18:02:38.6; the hold released at 18:02:47.596 (report age 9.0 s); stop `unconfirmed` from 18:02:48.1; `confirmed` (`0,1,0,1`) at 18:02:52.155 after the replug, about 13.5 s without a link. Cause: the ESP firmware has no `cmd_vel` timeout and keeps the last command (finding 4). Hive behaved: it sent the stop at the release and resent it until the car confirmed. The app has no stale-link stop of its own, but nothing could reach the car in that window anyway | |
+| 8 | Ctrl+C mid-drive | PASS | Ctrl+C at 18:04:32 (`ctrlc.log`) with the camera car driving forward since 18:04:30.994. hive.log: `shutting down: stopping` the LiDAR car `(domain 43)` at 18:04:33.003; the camera car's worker `stopped` at 18:04:33.019; then the fleet `finished cleanly` and `[hive] stopped`. The wheels stopped. Only one car is named (finding 9). `ps-after-ctrlc.txt`: nothing left | |
+| 9 | Second operator | PASS, note | A zero-velocity `ros2 topic pub --rate 5` on the camera car's `/cmd_vel`, twice (`secondop.log`, `secondop2.log`). The backend's link had `other_publishers: 1` while it ran (17:51:55-17:52:54, 17:59:45-18:01:13), but the app showed `Someone else is also driving this car` only after a drive release or a stop (finding 10) | |
+| 10 | Disconnect all | PASS, note | The stack was restarted at 18:06:43 (`startup: sent the robot a stop` for each car), and the open page connected all three again at 18:06:46 (by design). About 18:07:35 the page was reloaded: it showed every car disconnected while the backend kept its three workers, each a `/cmd_vel` publisher on its car (finding 8). They were released at 18:12:40 with the app's own Disconnect call (`POST /api/robots/disconnect` per car): `stopped: true` x3, then no worker, and each link stream ended `worker_gone` | |
+
+### Log audit
+
+hive.log (both stack runs), hive-ts.log (the same with timestamps, from 16:48:39) and links.log (the link stream of
+the camera and LiDAR cars, 16:48:39 to 18:17):
+
+- No traceback, no `failed:` line, no worker that exited by itself, and no deadman stop in all of hive.log.
+- Each `stream: unwatch ... The ROS 2 worker for this robot is not running` (24 lines) comes about 0.5 s before a
+  `POST /api/robots/disconnect 200`: disconnects, not crashes.
+- Workers were disconnected and connected again often while the cars were fixed: the LiDAR car 9 times (16:53 to
+  17:36), the camera car 6 (17:03 to 17:55), the gripper car once (17:57).
+- `POST /api/robots/connect 502` in bursts while a car's side was down, as the app retries about every 5 s:
+  17:03:31-17:04:58, 17:05:05-17:32 (about 322, the LiDAR Pi's reboot), 17:32:12-17:38 (about 70), and 17:38-17:44
+  (dozens, including the camera car's replug about 17:42:47-17:44:19).
+- `POST /api/robots/drive 502` twice at 16:57:35 and twice at 17:32:22, both while the LiDAR car's side was down
+  (inferred from the timing; at 17:32:22 its connect got 502 too). No motion followed.
+- The LiDAR car had two `/cmd_vel` subscribers at 16:56:41-16:56:51 (`driving forward (2 listening on /cmd_vel)`,
+  5 lines), and one afterwards. Probably a second `motor_commands` during the fixes; not checked on the Pi.
+- The link reported `other_publishers: 1` on the LiDAR car in 10 short windows from 16:53:36 to 17:34:16, during
+  its fixes. Their source is not in the desktop's logs.
+- `unconfirmed` stops while an ESP was not reporting: the LiDAR car 16:51:42-16:53:34 and, on and off,
+  17:02:39-17:04:22 and 17:10:00-17:10:07 and 17:34:06-17:34:13; the camera car 17:03:15-17:03:23 (its stuck ESP)
+  and 17:44:15-17:44:33 (after its replug); and item 7.
+- `GET /api/robots/stream 502` (137, 16:59:17 to 18:17:26): the S4 link monitor asking for a car whose worker was
+  gone. The stream does not start a worker.
+
+### Stop and no orphans
+
+- The S4 link monitor stopped 2 s after its flag file was removed, and its tmux session closed with it.
+- Final stop: `tmux send-keys -t '=hive:' C-c` at 18:18:34 (`-t '=hive'` alone is refused by `send-keys`: `can't
+  find pane: =hive`). The session ended within 2 s: `stopping: the car backend first`, the fleet `finished cleanly`,
+  `[hive] stopped`. No car was named, because no worker was left.
+- `ps-final.txt`: no tmux server; no `server.py`, robot worker, `fake_fleet`, rosbridge, rosapi, vite, esbuild,
+  uvicorn, `hive_exec`, `hive.mjs` or `ros2` daemon. One process matched the pattern `npm `: `npm exec
+  @playwright/mcp@latest`, started about 12:30, before S4 and not by it, left alone. Nothing listens on :8787,
+  :8788, :8790, :9090 or :5173.
+- The cars' own ROS (camera, LiDAR and gripper) still runs on the Pis; stopping it is the user's call.
+
+### S4 findings (REAL)
+
+The cars (their own code, not hive-system):
+
+1. **LiDAR motor EMI drops the ESP's USB.** The hub disabled the port (`disabled by hub (EMI?)`), and esp_bridge
+   `motor_commands` then died on `write failed: [Errno 5]`. After a Pi reboot and a port fix, 20% and 100% ran clean.
+2. **An ESP can get stuck sending garbage** at 9600 and ignoring commands; seen on the LiDAR and camera ESPs. An EN
+   reset fixed it. The cause is not confirmed.
+3. **esp_bridge `motor_commands` decodes serial lines as strict UTF-8**, so garbage crashes it. The LiDAR Pi has a
+   local, uncommitted one-line patch (`readline` decode with `errors='replace'`); the gripper Pi is unpatched.
+4. **The ESP firmware has no `cmd_vel` timeout.** It keeps the last command when the link drops (item 7 FAIL). The fix
+   belongs on the car: a firmware timeout, or a bridge that sends zero when `/cmd_vel` goes quiet.
+5. **`/dev/ttyUSB0` is hardcoded.** Use the `/dev/serial/by-id/` path and reconnect.
+6. **The LiDAR's and the ESP's port names swap after a LiDAR Pi reboot**, another reason for finding 5.
+7. **The camera Pi rebooted by itself once.** The cause is unknown.
+
+Hive (`src/hive`, its own phase; not changed here):
+
+8. **A page reload leaves the backend's workers connected.** `loadFleet` (`src/App.jsx`, about line 113) marks every
+   robot offline without a disconnect. The app then shows the cars disconnected while each worker is still a
+   `/cmd_vel` publisher on its car, which trips hive-agent's second-publisher guard (`docs/NETWORK.md`, One driver per
+   car).
+9. **The Ctrl+C log names only one car.** Inferred, not verified: `hive.mjs` signals the backend right after the
+   user's Ctrl+C has reached it. The second signal re-enters `shutdown()` while `WORKERS` is already empty, and its
+   `sys.exit(0)` ends the first pass while that pass waits on the first worker. The other workers then stop their
+   cars through the designed fallback, their stdin closing when the backend exits (the camera car's `stopped`, 16 ms
+   later). The cars stopped; only the log is short.
+10. **The second-operator warning shows late.** The backend's link reports `other_publishers: 1` at once, but the page
+    refreshes the link only in `followLink` after a stop, so the warning appears after a drive release or a stop.
+
+This phase's own scripts (outside the repos):
+
+11. **The S4 watcher's restart never fired.** `rewatch.sh` and `start.sh` checked the stack with `tmux has-session -t
+    hive`, which also matches the watcher's own session `hivewatch` by prefix. The stack was restarted by hand. Name
+    the session exactly: `-t '=hive'`, and `-t '=hive:'` for `send-keys`.

@@ -23,16 +23,17 @@ The three ranges are contiguous: 17900-18649 covers all three.
 ## On each Pi
 
 1. `ROS_DOMAIN_ID` = the car's domain, in whatever starts its launch file.
-2. `ROS_STATIC_PEERS` lists every machine that drives the car, `;`-separated:
+2. `ROS_STATIC_PEERS` lists every machine that drives the car, `;`-separated. Since S4 (`docs/DESKTOP.md`) that is
+   the desktop alone; add `;<laptop-ip>` only if the laptop drives the cars again:
 
    ```bash
-   export ROS_STATIC_PEERS='<laptop-ip>;<desktop-ip>'
+   export ROS_STATIC_PEERS='<desktop-ip>'
    ```
 
-3. One `ufw` rule per machine IP, each for the car's own range (camera car shown):
+3. One `ufw` rule per machine IP, each for the car's own range (camera car shown; the laptop's rule only with the
+   laptop in `ROS_STATIC_PEERS`):
 
    ```bash
-   sudo ufw allow from <laptop-ip> proto udp to any port 17900:18149
    sudo ufw allow from <desktop-ip> proto udp to any port 17900:18149
    ```
 
